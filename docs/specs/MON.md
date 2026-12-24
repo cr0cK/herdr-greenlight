@@ -117,8 +117,11 @@ be read on any machine that runs herdr, and on a phone, where
 - On the narrow home page, `↑` on the first pull request scrolls up to the quotas, one row at a time, and
   `↓` scrolls down until the selection is in view again. With no pull request, both scroll the page.
 - **The selection follows its pull request**, not its place, when a refresh moves it. When it leaves the
-  list, the one that takes its place is selected, or the last one; but a detail that is open, or has
-  the focus, stays on what it shows (§6) until the user goes back to the list. `o` opens what is shown.
+  list, the one that takes its place is selected, or the last one, and the wide right column shows it at
+  once. But a detail being read, open in the narrow layout or with the focus in the wide one, stays on
+  what it shows (§6) until the user goes back to the list. `o` opens what is shown.
+- In the wide layout, the right column takes the focus and scrolls even with no pull request, for the
+  quotas.
 - Arrows are read in both forms a terminal sends (`ESC [ A` and `ESC O A`). A lone `Esc` acts after
   50 ms without a following byte.
 - **The host's browser** is `xdg-open`, or `open` on macOS, started without a shell. When there is
@@ -149,11 +152,12 @@ be read on any machine that runs herdr, and on a phone, where
   | Checks green | `✓` green | else, at least one passed |
   | Checks skipped | `–` dim | every one was skipped |
   | No checks | `·` dim | there is none; the row reads `No checks` in place of the count |
-  | Checks unavailable | `?` dim | GitHub answered with an error on them; the row reads `CI ?` |
+  | Checks unavailable | `?` dim | before any other: GitHub answered with an error on any of them; the row reads `CI ?` |
 
   - Failed: a conclusion `FAILURE`, `TIMED_OUT`, `STARTUP_FAILURE` or `ACTION_REQUIRED`, or a commit
     status `FAILURE` or `ERROR`. Skipped: `SKIPPED` and `NEUTRAL`. `STALE` counts as cancelled.
   - The total counts them all, skipped ones included; so `passed` can stay under it on a green one.
+  - A commit status given several times counts once, by its context: the last created.
   - A check run several times counts once: the same name, workflow and event, a missing one being
     equal to a missing one. The one that has not started yet is the latest, else the one that started
     last; between two that have not started, the last listed.
@@ -177,7 +181,8 @@ be read on any machine that runs herdr, and on a phone, where
   - the labels, all those read (6 at most), then `+<n>`;
   - the CI: its status in words, a bar split into passed, failed, pending and the rest, and the counts
     that are not zero. Under it, the names of the failed checks, 5 at most, then `+<n> more`,
-    counted from the totals; then those of the pending ones, the same way;
+    counted from the totals; then those of the pending ones, the same way. When the
+    checks are unavailable, their status stands alone, with no bar and no count;
   - **Open on GitHub**, a button as wide as the page in the narrow layout;
   - the description.
 - The button comes before the description, so a phone shows it without scrolling when the title and
@@ -234,7 +239,8 @@ be read on any machine that runs herdr, and on a phone, where
   argument list, never through a shell.
 - Every agent gives windows of a slot, a length, a used share, and a reset time in whole epoch seconds.
   A share is brought between 0 and 100; a window with no numeric one is left out. A length or a reset
-  that does not parse, or is not above zero, counts as none. A slot given twice keeps the first. Lines
+  that does not parse, or is not above zero, counts as none. Of a slot given twice, the first
+  window kept is the one shown. Lines
   follow the order of the slots below.
 - An answer is read before the exit code, and an exit by a signal before its code. The causes with no
   text of their own are `reported an error`, and `answered with something that is not JSON`.
@@ -298,7 +304,8 @@ be read on any machine that runs herdr, and on a phone, where
 - The list kept is shown only when it was read with the same `author`, `owners` and `exclude` (§9), and
   for the same GitHub account: the request asks GitHub for its login, and the opening compares it with
   the active one of `gh config get user --host github.com`, which reads no network. No answer, or
-  another login, and the list waits for the first read.
+  another login, and the list waits for the first read. So it does when `GH_TOKEN` or `GITHUB_TOKEN` is
+  set, since `gh` then uses that account instead.
 - An agent is known by its type and its command, for what is kept and for reads under way. What is kept
   for one that left the settings is dropped.
 
@@ -317,8 +324,9 @@ be read on any machine that runs herdr, and on a phone, where
   | `agents` | `[]` | up to 5 more commands, each `{"command": …, "type": …}` |
 
 - An added command is a name (letters, digits, `.`, `_`, `+`, `-`), or a path starting with `/` or `~/`
-  and without `:`, to an executable file; its `type` is `claude`, `codex` or `agy`, the agent it runs,
-  whose rules it follows. It shows under its last path component, such as `claude-work`.
+  and without `:`; its `type` is `claude`, `codex` or `agy`, the agent it runs,
+  whose rules it follows. It shows under its last path component, such as `claude-work`. One that is not
+  an executable file on this host is valid, and shows as not found (§10).
 - `agents` is not valid when two entries have the same command, or the same name in any case, or when a
   name is `Claude`, `Codex` or `Antigravity` in any case. An entry whose file, links followed, is the one
   the built-in agent of its type runs is not read twice: it is left out.
@@ -452,10 +460,11 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - Tests with a stub `gh`: each status of §5, a check run twice, more than 100 checks, labels, groups
     and their order, 31 results, partial data with an exit code of 1, each message of §10's first
     table, a timeout, an answer without the list, checks in error, a rerun not started yet after a
-    success, a failure past the first 100 checks, another `gh` account at the next opening, a control
-    character in a title and in a description, a link with another scheme, each Markdown form of §6, a
-    detail that is gone, the kept list shown before the answer, then dropped when `owners` changes,
-    files readable by the user alone, two writers at once.
+    success, a failure past the first 100 checks, another `gh` account at the next opening, `GH_TOKEN`
+    set, two commit statuses of different contexts, a control character in a title and in a
+    description, a link with another scheme, each Markdown form of §6, a detail that is gone, the kept
+    list shown before the answer, then dropped when `owners` changes, files readable by the user
+    alone, two writers at once.
   - In a pseudo-terminal, by keys and by pointer: open a detail and come back, both layouts and a resize
     between them; a selection that moves, then leaves the list, with the detail open and closed; `o` and a
     click with a browser, without one, and without a display.
@@ -484,8 +493,9 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     tab closed under it.
   - A signed-out `agy` opens no browser, on Linux. The PR says whether macOS was tried.
   - Screens compared cell by cell, colors included, for every state of §11, and the wide layout at 100x10
-    with 8 agents, where everything can be scrolled to.
-  - In an isolated herdr session with the real commands: the shares match each command's own.
+    with 8 agents, where everything can be scrolled to by keys and by wheel, without a pull request too.
+  - In an isolated herdr session with the real commands (the settings' **Live stack**): each agent signed
+    in on the host shows a share, the same as its command's own.
 - **Technical notes**:
   - Greenlight's `src/quotas.js` and its `tests/quotas.test.js` hold the parsing and its cases: port
     them. Python 3.10's `datetime.fromisoformat` refuses a final `Z`, and `round` sends a half to the even

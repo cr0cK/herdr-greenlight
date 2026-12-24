@@ -27,10 +27,12 @@ delivery is recorded as stamps in its tracking issue.
   `python3 scripts/check_ui.py`). A visible change is also run in an isolated herdr session
   (`herdr --session <name> server`, never the user's running server), at 48x40 and 120x40.
 - **Live stack**: an isolated herdr, never the user's. Plugins are registered per user, for every
-  session, so it runs with a temporary `HOME` and none of the caller's `HERDR_*` variables, and with
-  `GH_CONFIG_DIR` set to the real one when the pull requests must be real: `herdr server` there, then
+  session, so it runs with a temporary `HOME` and none of the caller's `HERDR_*` variables:
+  `herdr server` there, then
   `herdr plugin link <worktree>`, then, as the phone does, `herdr plugin pane open --plugin
-  cr0ck.greenlight --entrypoint monitor --placement tab --no-focus --workspace <id>`. `herdr terminal
+  cr0ck.greenlight --entrypoint monitor --placement tab --no-focus --workspace <id>`. Add
+  `--env HOME=<real home>` when `gh` and the agents must be signed in: the plugin's own settings and state
+  stay in the temporary one. `herdr terminal
   session control <terminal_id> --takeover --cols 48 --rows 40` attaches to it. Stop that server when done.
 - **Reviewers**: Codex read-only (`command codex exec -s read-only -C <worktree> ... < /dev/null`),
   then Gemini (`command agy -p ... --mode plan --sandbox < /dev/null`), then a fresh-context agent.
