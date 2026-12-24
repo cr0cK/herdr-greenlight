@@ -1,0 +1,57 @@
+# Install once after cloning: pre-commit install --install-hooks
+# (installs both the pre-commit and commit-msg hooks below).
+default_install_hook_types: [pre-commit, commit-msg]
+# Hooks run on pre-commit only; the Conventional Commit check opts into commit-msg below.
+default_stages: [pre-commit]
+# release-please owns both files, including its Markdown formatting.
+exclude: '^(CHANGELOG\.md|\.release-please-manifest\.json)$'
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+      - id: check-json
+      - id: check-xml
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-added-large-files
+        args: [--maxkb=500]
+      - id: check-executables-have-shebangs
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.53.0
+    hooks:
+      - id: typos
+        # Report only: a human decides between fixing a word and allowing it in _typos.toml.
+        args: [--force-exclude]
+
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 0.40.0
+    hooks:
+      - id: check-github-workflows
+      - id: check-dependabot
+
+  - repo: local
+    hooks:
+      - id: make-check
+        name: make check
+        entry: bash -c 'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX && make check'
+        language: system
+        pass_filenames: false
+
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: v4.5.0
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]
+        args: [feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert]

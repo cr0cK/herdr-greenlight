@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      # GitHub starts no workflow on a pull request opened with GITHUB_TOKEN, except by dispatch.
+      # Looking at the PR's head, not at the action's outputs, lets a rerun repair a missed one.
+      - name: Start missing release checks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pr=$(gh pr list --base main --state open --json headRefName,headRefOid \
+            --jq '[.[] | select(.headRefName | startswith("release-please--branches--main"))][0] | select(.) | [.headRefName,.headRefOid] | @tsv')
+          [[ -n $pr ]] || exit 0
+          read -r branch sha <<< "$pr"
+          runs=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$sha" --jq .total_count)
+          if [[ $runs == 0 ]]; then
+            gh workflow run ci.yml --ref "$branch"
+          fi
