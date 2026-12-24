@@ -478,6 +478,8 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - In an isolated herdr session with the real `gh`: the same repositories and numbers as `gh search prs
     --author @me --state open --archived=false --sort updated --order desc --limit 30`, and the kept list
     on the screen within 300 ms of opening.
+  - On a real phone, with herdr-anywhere and GitHub's app installed: a tap on **Open on GitHub** opens the
+    pull request in that app.
 - **Technical notes**:
   - The request was measured on 2026-12-24 with 20 pull requests, bodies and checks included: 2 to 5
     seconds, a cost of 1 of the 5,000 points an hour. One had 277 checks, so
