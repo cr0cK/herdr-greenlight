@@ -29,6 +29,8 @@ be read on any machine that runs herdr, and on a phone, where
   - quick open, and a screen to edit the settings;
   - writing to GitHub: merge, rerun, review;
   - GitHub Enterprise hosts;
+  - from Greenlight's own filters: every author at once, an owner reduced to some repositories, and the
+    warning on an owner GitHub no longer finds;
   - Windows: the screen needs a Unix terminal (`termios`);
   - publishing PR or quota values as herdr metadata tokens, which herdr-anywhere's
     `docs/architecture.md` §6 once planned: its `PLG` shows this screen instead.
@@ -55,14 +57,16 @@ be read on any machine that runs herdr, and on a phone, where
 - It has two layouts, chosen by the width alone, again at each resize:
   - **Narrow**, under 100 columns: one column, one page at a time, the home page or a pull request's
     detail. (`HOME`, `DETAIL`)
-  - **Wide**, from 100 columns: the pull requests on the left; on the right, the quotas, then the
-    detail of the selected pull request. (`WIDE-HOME`, `WIDE-DETAIL`)
+  - **Wide**, from 100 columns, in two equal columns: the pull requests on the left; on the right, the
+    quotas, then the detail of the selected pull request. (`WIDE-HOME`, `WIDE-DETAIL`)
 - **Header**, always in view: `Greenlight`, the age of the pull requests (`updated 2 min ago`), and
   **Refresh**, which reads `Refreshing…` while anything is being read. On the narrow detail, the header
   holds **Back** and the pull request's `<repository> #<number>` instead.
 - **The narrow home page**, under the header, scrolls as one: the quotas, then the pull requests. The
   quotas come first because they are a few lines, while the list can be long.
-- In the wide layout, the list and the detail scroll apart; the quotas do not scroll.
+- In the wide layout, each column scrolls as one page: the quotas go up with the detail, so nothing is
+  ever out of reach on a short screen. Selecting another pull request puts the right column back at its top.
+- One blank row separates the header from what is under it.
 - A resize keeps the selection, the open detail, and the first row in view. Going from wide to
   narrow shows the detail when it had the focus (§4), else the home page.
 - Under 20 columns or 10 rows, the screen shows only `Too small`.
@@ -74,20 +78,24 @@ be read on any machine that runs herdr, and on a phone, where
   one-line text is a space.
 - A text too long for its place is cut with `…`, on a whole character, wide ones counted as two
   cells. Text never wraps in a row of the list.
+- A character's width is the one herdr counts, by whole grapheme: a joined emoji, or one followed by a
+  variation selector, takes two cells, and a combining mark none.
 - Dates and times are the host's.
 
 ## 4. Touch, mouse and keys
 
 - Everything can be done by tapping. A target acts on release, when the press began on it.
-- A tap target in the narrow layout is at least 3 rows tall and 6 columns wide, its blank cells
-  included. The header is 3 rows tall there, and so is each pull request.
+- A control in the narrow layout is at least 3 rows tall and 6 columns wide, its blank cells
+  included. The header is 3 rows tall, and so is each pull request. A link inside a description is as
+  small as its text.
 - **A tap on a pull request** opens its detail; in the wide layout, it shows it on the right.
 - **The wheel**, which is what a drag on the phone sends (`PLG` §6), scrolls what is under the pointer,
   one row for each step.
 - **Open on GitHub** is both a link (OSC 8) and a target:
-  - on the phone, a tap on it opens the link on the phone, in the GitHub app when it is installed
-    (`PLG` §6), and never reaches the plugin;
+  - on the phone, a tap on it opens the link on the phone, and never reaches the plugin (`PLG` §6). The
+    phone's system picks the app: GitHub's when it is installed and handles its links;
   - on a desktop, a click opens the host's browser, and Ctrl+click is herdr's own.
+  - The phone also opens an address written in full in a title, instead of the pull request: accepted.
 - **Keys**:
 
   | Key | On the list | On a detail |
@@ -104,13 +112,19 @@ be read on any machine that runs herdr, and on a phone, where
 - The wide layout has a focus, on the list or on the detail, which these keys follow. `Enter`, `→` or a
   tap on the detail gives it to the detail; `Esc`, `←` or a tap on the list, to the list. The list has
   it at the start, with its first pull request selected.
-- The narrow layout draws the selection only once a key has moved it: a phone shows none.
-- On the narrow home page, `↑` on the first pull request scrolls up to the quotas.
+- The selected pull request has the selection's background, and `›` in the two blank cells that start
+  every row while the list has the focus. The narrow layout draws it only once a key has moved it.
+- On the narrow home page, `↑` on the first pull request scrolls up to the quotas, one row at a time, and
+  `↓` scrolls down until the selection is in view again. With no pull request, both scroll the page.
+- **The selection follows its pull request**, not its place, when a refresh moves it. When it leaves the
+  list, the one that takes its place is selected, or the last one; but a detail that is open, or has
+  the focus, stays on what it shows (§6) until the user goes back to the list. `o` opens what is shown.
 - Arrows are read in both forms a terminal sends (`ESC [ A` and `ESC O A`). A lone `Esc` acts after
   50 ms without a following byte.
 - **The host's browser** is `xdg-open`, or `open` on macOS, started without a shell. When there is
   none, or no display on Linux, or it fails, a line at the bottom reads
-  `No browser on this host. Ctrl+click the button.` for 5 seconds. (`WIDE-NO-BROWSER`)
+  `No browser on this host. Ctrl+click the button.` for 5 seconds. (`WIDE-NO-BROWSER`) It is herdr's
+  default gesture; a user who changed it knows theirs.
 
 ## 5. Pull requests
 
@@ -134,20 +148,24 @@ be read on any machine that runs herdr, and on a phone, where
   | Checks cancelled | `⊘` dim | else, one was cancelled |
   | Checks green | `✓` green | else, at least one passed |
   | Checks skipped | `–` dim | every one was skipped |
-  | No checks | `·` dim | there is none |
+  | No checks | `·` dim | there is none; the row reads `No checks` in place of the count |
+  | Checks unavailable | `?` dim | GitHub answered with an error on them; the row reads `CI ?` |
 
   - Failed: a conclusion `FAILURE`, `TIMED_OUT`, `STARTUP_FAILURE` or `ACTION_REQUIRED`, or a commit
     status `FAILURE` or `ERROR`. Skipped: `SKIPPED` and `NEUTRAL`. `STALE` counts as cancelled.
   - The total counts them all, skipped ones included; so `passed` can stay under it on a green one.
-  - A check run several times counts once, by its latest start: the same name, workflow and event,
-    or the same context for a commit status.
-  - GitHub returns 100 checks at most. Beyond, the counts are the ones GitHub gives by state, where
-    a check run again may count twice.
+  - A check run several times counts once: the same name, workflow and event, a missing one being
+    equal to a missing one. The one that has not started yet is the latest, else the one that started
+    last; between two that have not started, the last listed.
+  - GitHub returns 100 checks at most. Beyond, the status and the counts come from the totals GitHub
+    gives by state, where a check run again may count twice, and only names among the 100 are shown.
+    Totals that do not add up to all the checks never make a pull request green: the rest is pending.
 - **Reading**: one `gh api graphql --hostname github.com` request gives the list with all that §5 and
   §6 show, so a detail opens at once, offline too. Values travel as variables, never in the query's
   text.
-- An answer that holds data is read even when `gh` exits with an error: one repository GitHub
-  refuses never empties the list. A pull request it left out is absent.
+- An answer that holds the list is read even when `gh` exits with an error: one repository GitHub
+  refuses never empties the list. A pull request it left out is absent. An answer without the list is a
+  failure (§10), and the last one stays.
 - With none, the list reads `No open pull request.` (`HOME-EMPTY`)
 
 ## 6. A pull request's detail
@@ -158,8 +176,8 @@ be read on any machine that runs herdr, and on a phone, where
   - `<head> → <base>`, and `+<additions> −<deletions>`;
   - the labels, all those read (6 at most), then `+<n>`;
   - the CI: its status in words, a bar split into passed, failed, pending and the rest, and the counts
-    that are not zero. Under it, the names of the failed checks, 5 at most, then `+<n> more`; then those
-    of the pending ones, the same way;
+    that are not zero. Under it, the names of the failed checks, 5 at most, then `+<n> more`,
+    counted from the totals; then those of the pending ones, the same way;
   - **Open on GitHub**, a button as wide as the page in the narrow layout;
   - the description.
 - The button comes before the description, so a phone shows it without scrolling when the title and
@@ -184,15 +202,16 @@ be read on any machine that runs herdr, and on a phone, where
 
   ```text
   Claude
-    Week  ███████│█░░░   70 %  resets Mon 07:00
+    Week  ▅▅▅▅▅▅│▅▁▁▁▁   70 %  resets Mon 07:00
   Antigravity
-    5 h   ██░░░░░│░░░░   18 %  resets in 1 h 17 min
-    Week  ██████│████░   94 %  resets Sun 18:42
+    5 h   ▅▅▁▁▁▁▁▁▁│▁▁   18 %  resets in 1 h 17 min
+    Week  ▅▅▅▅▅▅▅│▅▅▅▁   94 %  resets Sun 18:42
   ```
 
 - **The bar** fills with the used share. It is green under `threshold` (§9), yellow from it, red at
-  100 %, dim when the reading is old after a failure. Percentages are rounded to a whole number, and
-  the colors follow the rounded one.
+  100 %, dim when the reading is old after a failure. Percentages are rounded to a whole number, a half
+  going up, and the colors follow the rounded one. The used part is `▅`, the rest `▁`, so two lines
+  never touch; the CI's bar (§6) is drawn the same way.
 - **The pace mark** (`│`) shows the share of the window that has passed:
   `clamp(1 − (reset − now) / length, 0, 1)`. A fill past the mark is spending faster than the window
   allows. No length or no reset, no mark.
@@ -213,9 +232,12 @@ be read on any machine that runs herdr, and on a phone, where
 - A command is looked for in `PATH`, then in `~/.local/bin`, and runs from the home directory, with
   its own directory, `~/.local/bin` and the inherited `PATH`, in that order. It is started from an
   argument list, never through a shell.
-- Every agent gives windows of a slot, a length, a used share from 0 to 100, and a reset time. A window
-  with no numeric share is left out; a length or a reset that does not parse counts as none. Lines
+- Every agent gives windows of a slot, a length, a used share, and a reset time in whole epoch seconds.
+  A share is brought between 0 and 100; a window with no numeric one is left out. A length or a reset
+  that does not parse, or is not above zero, counts as none. A slot given twice keeps the first. Lines
   follow the order of the slots below.
+- An answer is read before the exit code, and an exit by a signal before its code. The causes with no
+  text of their own are `reported an error`, and `answered with something that is not JSON`.
 - **Claude**: `claude -p /usage --no-session-persistence --output-format json --settings
   {"disableAllHooks":true}`, 30 seconds. It costs no token and saves no session.
   - `is_error` true is a failure, its cause the first line of `result`. Otherwise a non-zero exit, or
@@ -224,7 +246,8 @@ be read on any machine that runs herdr, and on a phone, where
     subscription. One that does, with no window line, is an unknown form.
   - The lines `Current session: N% used … resets <time> (<zone>)` (`session`, 5 hours) and `Current week
     (all models): N% used … resets <date>, <time> (<zone>)` (`week`, 7 days) are the windows. Other text
-    can stand between the share and the reset, such as `day 4 of 7`. Per-model lines are ignored.
+    can stand between the share and the reset, such as `day 4 of 7`. The share can have decimals, and the
+    reset can be missing. Per-model lines are ignored.
   - A reset is in its named zone. A time alone is its next occurrence, or today's when it is less than a
     minute past. A date is in this year, or the next one when it is more than a day past.
 - **Codex**: `codex app-server`, 15 seconds. Three JSON lines go at once, with standard input kept
@@ -235,12 +258,13 @@ be read on any machine that runs herdr, and on a phone, where
   - The windows are `primary` and `secondary` of the `codex` entry of `result.rateLimitsByLimitId`,
     or of `result.rateLimits` when that map is absent: `usedPercent`, `windowDurationMins`,
     `resetsAt` in epoch seconds.
-  - An error about authentication is not signed in; an unknown method is too old a Codex; an answer
-    with no window, or a map without `codex`, has no quota. Any other error is a failure.
+  - An error to `initialize` is always a failure. In the answer to id 2, an error about authentication is
+    not signed in; an unknown method is too old a Codex; an answer with no window, or a map without
+    `codex`, has no quota. Any other error is a failure.
 - **Antigravity**: `agy -p /usage --output-format json`, standard input closed, 30 seconds.
   - Signed out, it opens a browser through `xdg-open` and waits. So it runs with a directory first in
     its `PATH` that holds an `xdg-open` that does nothing, which the plugin writes in its state
-    directory, or in a temporary one without it.
+    directory, or in a temporary one without it. The directory holds the same file as `open`, for macOS.
   - A line of standard error, or an error of the answer, with one of these, whole words in any case, is
     not signed in, and ends the process at once: `authentication required`, `authentication failed`,
     `unauthorized`, `unauthorised`, `unauthenticated`, `not logged in`, `not signed in`.
@@ -248,10 +272,12 @@ be read on any machine that runs herdr, and on a phone, where
     `response`, else the status. An output that is not JSON is a failure after a non-zero exit, and
     an unknown form after a zero one.
   - The windows are the buckets `gemini-5h` and `gemini-weekly` of `command.data.groups[].buckets`:
-    the used share is `(1 − remaining_fraction) × 100`, the reset `reset_time`. No `groups` is an
+    5 hours and 7 days long. The used share is `(1 − remaining_fraction) × 100`, the reset `reset_time`,
+    an ISO 8601 time with its zone, `Z` included, and maybe a fraction of a second. No `groups` is an
     unknown form; no such bucket, no quota.
-- A process that passes its time is ended, with the processes it started, and reads `timed out`. None
-  is left running when the plugin ends.
+- Each command runs in a process group of its own. One that passes its time reads `timed out`, and its
+  group gets SIGTERM, then SIGKILL 2 seconds later. The same is done when the plugin ends, its tab closed
+  under it (SIGHUP) included. A wrapper that detaches what it runs from its group is not followed.
 
 ## 8. Refreshing, and what is kept
 
@@ -263,11 +289,18 @@ be read on any machine that runs herdr, and on a phone, where
   comes. A read already under way is not started twice; a refresh asked for meanwhile joins it.
 - Ages and durations are redrawn every 30 seconds. Nothing is written to the terminal when nothing
   changed.
-- **Kept** in the state directory: the last list, and each agent's last reading and last try. The files
+- **Kept** in the state directory: the last list, and each agent's last reading, the outcome of its last
+  try, its message included, and when it was. So an agent that was unavailable shows its line at the next
+  opening too, never `Loading…` with no read due. The files
   are readable by the user alone, since they hold text of private repositories, and are replaced
   whole, so two screens open at once never leave half a file. A file that cannot be read counts as
   absent; one that cannot be written changes nothing on the screen.
-- The list kept is dropped when `author`, `owners` or `exclude` (§9) is not what it was read with.
+- The list kept is shown only when it was read with the same `author`, `owners` and `exclude` (§9), and
+  for the same GitHub account: the request asks GitHub for its login, and the opening compares it with
+  the active one of `gh config get user --host github.com`, which reads no network. No answer, or
+  another login, and the list waits for the first read.
+- An agent is known by its type and its command, for what is kept and for reads under way. What is kept
+  for one that left the settings is dropped.
 
 ## 9. Settings
 
@@ -283,14 +316,24 @@ be read on any machine that runs herdr, and on a phone, where
   | `hide_agents` | `[]` | built-in agents not to read: `claude`, `codex`, `agy` |
   | `agents` | `[]` | up to 5 more commands, each `{"command": …, "type": …}` |
 
-- An added command is a name, or a path starting with `/` or `~/`; its `type` is `claude`, `codex` or
-  `agy`, the agent it runs, whose rules it follows. It shows under its last path component, such as
-  `claude-work`.
-- `owners` and `exclude` go in the search itself, so the 30 are always the right 30.
-- A value the plugin cannot use (a wrong type or range, a malformed name, a search over GitHub's 256
-  characters) takes its default, and an unknown key is ignored. The home page then has one line under
-  its header, `config.json: <key> is not valid.`, for the first such key, or `config.json is not valid
-  JSON.` (`HOME-CONFIG`)
+- An added command is a name (letters, digits, `.`, `_`, `+`, `-`), or a path starting with `/` or `~/`
+  and without `:`, to an executable file; its `type` is `claude`, `codex` or `agy`, the agent it runs,
+  whose rules it follows. It shows under its last path component, such as `claude-work`.
+- `agents` is not valid when two entries have the same command, or the same name in any case, or when a
+  name is `Claude`, `Codex` or `Antigravity` in any case. An entry whose file, links followed, is the one
+  the built-in agent of its type runs is not read twice: it is left out.
+- `owners` and `exclude` go in the search itself, so the 30 are always the right 30. Names compare in any
+  case. A repository of `exclude` outside `owners` changes nothing.
+- **A key that is not valid** (a wrong type or range, a malformed name) shows one line under the header,
+  `config.json: <key> is not valid.`, for the first such key in the table's order; an unknown key is
+  ignored. (`HOME-CONFIG`)
+  - For `author`, `owners` or `exclude`, the list is not read, so it never shows more than was asked:
+    `Pull requests are not read until config.json is fixed.`
+  - Any other key takes its default.
+  - A search over GitHub's 256 characters makes `exclude` not valid, or `owners` when there is no
+    `exclude`.
+  - A file that is not JSON, or cannot be read, reads `config.json is not valid JSON.` or `config.json
+    could not be read.`, and the list is not read.
 
 ## 10. Failures
 
@@ -336,12 +379,12 @@ additions are in `MON.kit.js`. The data is fictional. Narrow states are 48x40, w
 | `HOME-EMPTY` | §5 no pull request |
 | `HOME-OFFLINE` | §10 the last list under its message |
 | `HOME-QUOTA-PROBLEMS` | §7 an agent not signed in, one that failed over an old reading, a window that was reset |
-| `HOME-CONFIG` | §9 a value that is not valid |
+| `HOME-CONFIG` | §9 `owners` not valid |
 | `DETAIL` | §6 failed and pending checks, labels, the button and the description |
 | `DETAIL-GREEN` | §6 all green, with a short title |
 | `DETAIL-GONE` | §6 a pull request no longer in the list |
 | `WIDE-HOME` | §3 the wide layout, the focus on the list |
-| `WIDE-DETAIL` | §4 the focus on the detail, scrolled |
+| `WIDE-DETAIL` | §3, §4 the focus on the detail, its column scrolled past the quotas |
 | `WIDE-NO-BROWSER` | §4 the line at the bottom |
 
 ## Plans
@@ -351,13 +394,9 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
 
 ### MON-P1: Foundations
 
-- **Prototype first**, throwaway, in an isolated herdr session: a screen with a button that is an OSC 8
-  link, a list that scrolls, and every sign of §5 and §7, attached with `herdr terminal session control
-  <terminal> --takeover --cols 48 --rows 40`, the command the phone uses. It passes when the frames
-  carry the link on every cell of the button, blank ones included; when `terminal.mouse` and
-  `terminal.scroll` reach the plugin at the right cell; and when a resize to 120x40 redraws it. A link
-  that does not reach the frames is a blocker: it is how the phone opens GitHub.
-- **Scope**: §2; §3 but its content; §4's input; and what the later plans are drawn with:
+- **Scope**: §2; §3 but its content; the reading of touch, mouse and keys, and those of §4 that act on
+  the page itself (scroll, `r` without effect yet, `q`, `Ctrl+C`, `Esc`); and what the later plans are
+  drawn with:
   - the drawing engine: a grid of cells, only its changes written, the terminal's setup and
     restoration, input parsing (keys, mouse, a lone `Esc`), resizes, background work;
   - the design system in `bin/greenlight/ui/`: `tokens.py`, and the components of `MON.kit.js` that the
@@ -366,7 +405,8 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - the composition check, `scripts/check_ui.py`, with its tests: outside `ui/`, no escape sequence, no
     color or attribute, no cell written directly, no box or block character; it fails when it finds no
     file. `make check` runs it;
-  - the rules of the kit that have a `check`, each with its twin in the tests;
+  - the rules of the kit that have a `check`, each with its twin in the tests, named as its `enforced`,
+    and the kit's `tokensSource`;
   - CI on Python 3.10 and 3.14, `greet.py` and its test removed, the version in `herdr-plugin.toml` kept
     by release-please, the README (install, key binding, phone) and `AGENTS.md`.
 - **Temporary restrictions**: the page holds `Nothing to show yet.` The next plans fill it.
@@ -377,10 +417,18 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     both arrow forms; a lone `Esc`; a press released elsewhere does nothing; a resize across 100
     columns; `Too small`; `NO_COLOR`; a wide character cut at the edge; an escape sequence in a text
     drawn as plain characters; no byte written when nothing changed.
-  - Every target of the narrow layout is at least 3 by 6 cells, by a test that reads the targets drawn.
-  - In an isolated herdr session: the action opens the popup, and `plugin pane open` in a tab shows it
-    at 48x40 and 120x40.
+  - A test reads the targets drawn, and fails on a control of the narrow layout under 3 by 6 cells. Each
+    later plan runs it on its own screens.
+  - Widths: a combining mark, a joined emoji, one with a variation selector, a flag, each drawn next to a
+    target, at the cell herdr gives in the attached stream.
+  - In an isolated herdr session (the settings' **Live stack**): the action opens the popup, and the entry
+    opened in a tab, attached as the phone does, shows it at 48x40 and 120x40.
 - **Technical notes**:
+  - Measured on 2026-12-24 on herdr 0.9.5, with a throwaway screen attached by `herdr terminal session
+    control <terminal_id> --takeover --cols 48 --rows 40`: the frames carry an OSC 8 link on every cell of
+    a 3-row button, blank ones included; a tap arrives as an SGR press and release at the right cell, a
+    `terminal.scroll` as one wheel event, `Esc` as a lone byte; and a resize to 120x40 redraws the screen.
+    No prototype is needed.
   - `curses` cannot write an OSC 8 link: the engine writes its own sequences, SGR mouse (`1000`, `1006`)
     included.
   - `bin/greenlight.py` would hide the package `bin/greenlight/` from imports: name the script
@@ -394,18 +442,28 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
 ### MON-P2: Pull requests
 
 - **Scope**: §5, §6, §8 for the pull requests, §9's `author`, `owners` and `exclude` with the
-  settings' errors, §10's first table, and the components they need.
+  settings' errors, §10's first table, and all of §4 that P1 left: the selection, the focus, **Open on
+  GitHub**, the host's browser and its failure. The components they need move from `MON.kit.js` to
+  `kit.js` with their `source`: the pull request, the label, the CI and its bar, the detail, the
+  Markdown texts, the message.
 - **Temporary restrictions**: no quotas: the narrow home page starts with the list, and the wide right
   column holds the detail alone.
 - **Acceptance**:
   - Tests with a stub `gh`: each status of §5, a check run twice, more than 100 checks, labels, groups
-    and their order, 31 results, partial data with an exit code of 1, each message of §10, a timeout,
-    a control character in a title and in a description, a link with another scheme, each Markdown form
-    of §6, a detail that is gone, the kept list shown before the answer, then dropped when `owners`
-    changes, files readable by the user alone, two writers at once.
-  - Screens compared as text at 48x40 and 120x40 for each state of §11 without quotas.
-  - In an isolated herdr session with the real `gh`: the list matches `gh search prs --author @me
-    --state open`, and the kept list shows within 300 ms of opening.
+    and their order, 31 results, partial data with an exit code of 1, each message of §10's first
+    table, a timeout, an answer without the list, checks in error, a rerun not started yet after a
+    success, a failure past the first 100 checks, another `gh` account at the next opening, a control
+    character in a title and in a description, a link with another scheme, each Markdown form of §6, a
+    detail that is gone, the kept list shown before the answer, then dropped when `owners` changes,
+    files readable by the user alone, two writers at once.
+  - In a pseudo-terminal, by keys and by pointer: open a detail and come back, both layouts and a resize
+    between them; a selection that moves, then leaves the list, with the detail open and closed; `o` and a
+    click with a browser, without one, and without a display.
+  - Screens compared cell by cell, colors and links included, at 48x40 and 120x40, for each state of §11
+    without quotas.
+  - In an isolated herdr session with the real `gh`: the same repositories and numbers as `gh search prs
+    --author @me --state open --archived=false --sort updated --order desc --limit 30`, and the kept list
+    on the screen within 300 ms of opening.
 - **Technical notes**:
   - The request was measured on 2026-12-24 with 20 pull requests, bodies and checks included: 2 to 5
     seconds, a cost of 1 of the 5,000 points an hour. One had 277 checks, so
@@ -414,18 +472,21 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
 
 ### MON-P3: Agent quotas
 
-- **Scope**: §7, §8 for the quotas, §9's `threshold`, `hide_agents` and `agents`, §10's agents, and the
-  components they need.
+- **Scope**: §7, §8 for the quotas, §9's `threshold`, `hide_agents` and `agents`, §10's agents, the
+  scrolling of the quotas with the list and the detail (§3, §4), and the gauge and the agent, moved from
+  `MON.kit.js` to `kit.js` with their `source`. `MON.kit.js` is then empty, and deleted.
 - **Temporary restrictions**: none; it lifts `MON-P2`'s.
 - **Acceptance**:
   - Tests with stub commands, for each agent: each answer of §7, windows and slots, resets across zones,
-    midnight and the new year, each line of §10, a timeout that leaves no process, a grandchild
-    included; the pace, the labels, the rounding at the threshold; an added agent; 5 minutes and 1 hour
-    between tries.
-  - A signed-out `agy` opens no browser.
-  - Screens compared as text for every state of §11.
+    midnight and the new year, each line of §10, the pace, the labels, 80.5 % at a threshold of 81; the
+    rules of `agents`; 5 minutes and 1 hour between tries; an unavailable agent at the next opening.
+  - No process of a command's group is left, a grandchild included, after a timeout, `q`, and the plugin's
+    tab closed under it.
+  - A signed-out `agy` opens no browser, on Linux. The PR says whether macOS was tried.
+  - Screens compared cell by cell, colors included, for every state of §11, and the wide layout at 100x10
+    with 8 agents, where everything can be scrolled to.
   - In an isolated herdr session with the real commands: the shares match each command's own.
 - **Technical notes**:
   - Greenlight's `src/quotas.js` and its `tests/quotas.test.js` hold the parsing and its cases: port
-    them.
-  - Start each command in its own process group, and end the group.
+    them. Python 3.10's `datetime.fromisoformat` refuses a final `Z`, and `round` sends a half to the even
+    number.

@@ -21,13 +21,17 @@ delivery is recorded as stamps in its tracking issue.
   creates the design system: `bin/greenlight/ui/`, its components and `tokens.py`.
   - Mockups use a kit, `docs/specs/mockups/kit.js`: a page cannot render the target's components.
   - The target draws characters of one or two cells, 16 theme colors, 24-bit colors, bold, dim,
-    underline, reverse, and links. It has no font size, no image, no partial cell, no hover on a
+    italic, underline, reverse, and links. It has no font size, no image, no partial cell, no hover on a
     phone.
 - **Checks**: `make check` (ruff, the tests, and, from `MON-P1`, the composition check
   `python3 scripts/check_ui.py`). A visible change is also run in an isolated herdr session
   (`herdr --session <name> server`, never the user's running server), at 48x40 and 120x40.
-- **Live stack**: `herdr plugin link <worktree>`, then
-  `herdr plugin pane open --plugin cr0ck.greenlight --entrypoint monitor`, in an isolated session.
+- **Live stack**: an isolated herdr, never the user's. Plugins are registered per user, for every
+  session, so it runs with a temporary `HOME` and none of the caller's `HERDR_*` variables, and with
+  `GH_CONFIG_DIR` set to the real one when the pull requests must be real: `herdr server` there, then
+  `herdr plugin link <worktree>`, then, as the phone does, `herdr plugin pane open --plugin
+  cr0ck.greenlight --entrypoint monitor --placement tab --no-focus --workspace <id>`. `herdr terminal
+  session control <terminal_id> --takeover --cols 48 --rows 40` attaches to it. Stop that server when done.
 - **Reviewers**: Codex read-only (`command codex exec -s read-only -C <worktree> ... < /dev/null`),
   then Gemini (`command agy -p ... --mode plan --sandbox < /dev/null`), then a fresh-context agent.
 
