@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MON — mockup</title>
+<!--
+  Spec mockup: one page, no build, no dependency but the project's kit, kit.js, next to it in
+  docs/specs/mockups/, and the spec's additions, <CODE>.kit.js beside it. The kit holds the tokens
+  and the components the codebase has; the additions, what this spec adds that it lacks yet; this
+  page holds the states.
+
+  Each state of the UI is a <template data-state> below. The viewer lists them on the left, grouped
+  by screen, renders the selected one on the right in an isolated frame, and keeps the selection in
+  the URL (#/@<id>), so a link points at one state.
+
+  Attributes of a state:
+    id              the state's id, unique, such as SIGNIN-ERROR
+    data-screen     the screen it belongs to; screens are listed in order of first appearance
+    data-summary    a few words under the id in the list
+    data-label      the title shown above the frame
+    data-route      where the user is: a URL, a menu path, a window
+    data-rules      the spec rules it shows, such as "Sign-in, Errors"
+    data-kind       happy, edge, or error
+
+  A state composes the kit's components and nothing else: <x-button variant="secondary">, never a
+  bare <div>, a class, a style attribute, or a <style>. A component, variant, or token the state
+  needs and the codebase lacks is added to this spec's additions, never to kit.js. "Lint" lists every breach, in the states and in the kit, and of the
+  project's rules; "Kit" shows the tokens, the rules, then each component this mockup uses: its
+  variants, its API, its source, and the states that use it (#/kit/<name> links to one).
+
+  Interactive: any component with data-goto="<state id>" takes the viewer to that state when
+  clicked, so the mockup can be walked through like the product. "Flow" outlines them. "Inspect"
+  names the component under the pointer, with its variants, and a click opens it in the Kit.
+-->
+<style>
+  * { box-sizing: border-box; }
+  :root { --c-bg:#0b1118; --c-panel:#111a24; --c-fg:#dbe4ec; --c-muted:#7d8d9c; --c-border:#223040; --c-accent:#14b8a6; --c-bad:#f05252; }
+  html, body { height: 100%; margin: 0; }
+  body.viewer { display: flex; background: var(--c-bg); color: var(--c-fg); font: 13px/1.4 system-ui, sans-serif; }
+  aside { width: 300px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--c-border); background: var(--c-panel); }
+  aside .head { padding: 14px 16px; border-bottom: 1px solid var(--c-border); }
+  aside .head h1 { font-size: 14px; margin: 0 0 4px; }
+  aside .head p { margin: 0; color: var(--c-muted); font-size: 11px; }
+  nav { flex: 1; overflow-y: auto; padding: 8px 0; }
+  nav h2 { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--c-muted); margin: 12px 16px 4px; font-weight: 600; }
+  nav .item { display: flex; align-items: center; }
+  nav .state { flex: 1; min-width: 0; text-align: left; background: none; border: 1px solid transparent; color: var(--c-fg); padding: 6px 14px; cursor: pointer; }
+  nav .state:hover { background: #ffffff0d; }
+  nav .state[aria-current="true"] { border-color: var(--c-accent); background: #14b8a614; }
+  nav .state[aria-current="true"] .id { color: var(--c-accent); }
+  nav .id { display: block; font: 11px/1.4 ui-monospace, monospace; }
+  nav .sum { display: block; color: var(--c-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  nav .newmark { color: #e3a008; font-size: 10px; }
+  nav .copy { opacity: 0; background: none; border: 0; color: var(--c-muted); cursor: pointer; padding: 4px 8px; }
+  nav .item:hover .copy, nav .copy:focus-visible { opacity: 1; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--c-border); background: var(--c-panel); }
+  header button { background: none; color: var(--c-fg); border: 1px solid var(--c-border); border-radius: 4px; padding: 4px 10px; cursor: pointer; font: inherit; }
+  header button:disabled { opacity: .4; cursor: default; }
+  header button[aria-pressed="true"] { background: var(--c-accent); border-color: var(--c-accent); color: #fff; }
+  header button.bad { border-color: var(--c-bad); color: var(--c-bad); }
+  header button.bad[aria-pressed="true"] { background: var(--c-bad); color: #fff; }
+  header .count { color: var(--c-muted); font-variant-numeric: tabular-nums; font-size: 11px; }
+  header .title { flex: 1; min-width: 0; }
+  header .title b { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .title span { display: block; color: var(--c-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .kind { font-size: 10px; text-transform: uppercase; border: 1px solid var(--c-border); border-radius: 10px; padding: 2px 8px; color: var(--c-muted); }
+  header .kind:empty { display: none; }
+  header .kind.error { color: #f05252; border-color: #f0525266; }
+  header .kind.edge { color: #e3a008; border-color: #e3a00866; }
+  iframe { flex: 1; border: 0; width: 100%; background: #fff; }
+  .nokit { margin: auto; max-width: 520px; padding: 24px; color: var(--c-bad); }
+</style>
+</head>
+<body>
+
+<template data-state id="HOME" data-screen="Home" data-summary="Quotas and pull requests"
+  data-label="Greenlight — Quotas and pull requests" data-route="monitor / Home" data-rules="§3, §5, §7" data-kind="happy">
+  <x-page>
+    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="HOME">Refresh</x-button></x-header>
+    <x-viewport>
+      <x-quotas>
+        <x-agent name="Claude">
+          <x-quota window="5 h" percent="42" reset="resets in 2 h" used="▅▅▅▅▅" rest="▁▁│▁▁▁▁"></x-quota>
+          <x-quota window="Week" percent="70" reset="resets Mon 07:00" used="▅▅▅▅▅▅▅▅│" rest="▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Codex">
+          <x-quota window="5 h" percent="86" reset="in 1 h 55 min" tone="warning" used="▅▅▅▅▅▅▅│▅▅" rest="▁▁"></x-quota>
+          <x-quota window="Week" percent="53" reset="resets Mon 09:00" used="▅▅▅▅▅▅" rest="▁▁│▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Antigravity">
+          <x-quota window="5 h" percent="18" reset="in 1 h 17 min" used="▅▅" rest="▁▁▁▁▁▁│▁▁▁"></x-quota>
+          <x-quota window="Week" percent="100" reset="resets Sun 18:42" tone="full" used="▅▅▅▅▅▅▅▅▅│▅▅" rest=""></x-quota>
+        </x-agent>
+      </x-quotas>
+      <x-heading>avery · 5</x-heading>
+      <x-pull-request status="failed" number="284" repo="reed" count="6/9" age="2 min" data-goto="DETAIL"><x-title slot="title">Restore the cursor after a split pan…</x-title><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> +1</x-pull-request>
+      <x-pull-request status="passed" number="281" repo="reed" count="8/8" age="14 min" data-goto="DETAIL-GREEN"><x-title slot="title">Keep search history across tabs</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+      <x-pull-request status="pending" number="76" repo="icebox" count="3/5" age="38 min" draft="yes" data-goto="DETAIL"><x-title slot="title">Align <x-wide-char>雪</x-wide-char> in the preview column</x-title><x-label swatch="tests">tests</x-label></x-pull-request>
+      <x-pull-request status="cancelled" number="275" repo="reed" count="1/4" age="1 h" data-goto="DETAIL"><x-title slot="title">Rebuild the release archive</x-title><x-label swatch="build">build</x-label></x-pull-request>
+      <x-pull-request status="none" number="69" repo="icebox" age="3 h" data-goto="DETAIL"><x-title slot="title">Document the key bindings</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-heading>acme · 6</x-heading>
+      <x-pull-request status="skipped" number="912" repo="twill" count="0/2" age="4 h" data-goto="DETAIL"><x-title slot="title">Update the sample workspace</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-pull-request status="unavailable" number="909" draft="yes" repo="twill" count="?" age="6 h" data-goto="DETAIL-UNAVAILABLE"><x-title slot="title">Keep filters on refresh</x-title><x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label></x-pull-request>
+      <x-pull-request status="pending" number="128" repo="sprig" count="2/4" age="8 h" data-goto="DETAIL"><x-title slot="title">Cache the file index</x-title><x-label swatch="build">build</x-label></x-pull-request>
+      <x-pull-request status="failed" number="903" repo="twill" count="4/5" age="1 d" data-goto="DETAIL"><x-title slot="title">Retry interrupted uploads</x-title><x-label swatch="fix">fix</x-label></x-pull-request>
+      <x-pull-request status="none" number="121" repo="sprig" age="2 d" data-goto="DETAIL"><x-title slot="title">Describe the import format</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-pull-request status="passed" number="118" repo="sprig" count="4/4" age="3 d" data-goto="DETAIL-GREEN"><x-title slot="title">Sort folders by name</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+    </x-viewport>
+  </x-page>
+</template>
+
+<template data-state id="HOME-SCROLLED" data-screen="Home" data-summary="End of the list"
+  data-label="Greenlight — End of the list" data-route="monitor / Home" data-rules="§3, §4, §5" data-kind="edge">
+  <x-page>
+    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="HOME-SCROLLED">Refresh</x-button></x-header>
+    <x-viewport offset="10">
+      <x-quotas>
+        <x-agent name="Claude">
+          <x-quota window="5 h" percent="42" reset="resets in 2 h" used="▅▅▅▅▅" rest="▁▁│▁▁▁▁"></x-quota>
+          <x-quota window="Week" percent="70" reset="resets Mon 07:00" used="▅▅▅▅▅▅▅▅│" rest="▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Codex">
+          <x-quota window="5 h" percent="86" reset="in 1 h 55 min" tone="warning" used="▅▅▅▅▅▅▅│▅▅" rest="▁▁"></x-quota>
+          <x-quota window="Week" percent="53" reset="resets Mon 09:00" used="▅▅▅▅▅▅" rest="▁▁│▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Antigravity">
+          <x-quota window="5 h" percent="18" reset="in 1 h 17 min" used="▅▅" rest="▁▁▁▁▁▁│▁▁▁"></x-quota>
+          <x-quota window="Week" percent="100" reset="resets Sun 18:42" tone="full" used="▅▅▅▅▅▅▅▅▅│▅▅" rest=""></x-quota>
+        </x-agent>
+      </x-quotas>
+      <x-heading>avery · 5</x-heading>
+      <x-pull-request status="failed" number="284" repo="reed" count="6/9" age="2 min" data-goto="DETAIL"><x-title slot="title">Restore the cursor after a split pan…</x-title><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> +1</x-pull-request>
+      <x-pull-request status="passed" number="281" repo="reed" count="8/8" age="14 min" data-goto="DETAIL-GREEN"><x-title slot="title">Keep search history across tabs</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+      <x-pull-request status="pending" number="76" repo="icebox" count="3/5" age="38 min" draft="yes" data-goto="DETAIL"><x-title slot="title">Align <x-wide-char>雪</x-wide-char> in the preview column</x-title><x-label swatch="tests">tests</x-label></x-pull-request>
+      <x-pull-request status="cancelled" number="275" repo="reed" count="1/4" age="1 h" data-goto="DETAIL"><x-title slot="title">Rebuild the release archive</x-title><x-label swatch="build">build</x-label></x-pull-request>
+      <x-pull-request status="none" number="69" repo="icebox" age="3 h" data-goto="DETAIL"><x-title slot="title">Document the key bindings</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-heading>acme · 6</x-heading>
+      <x-pull-request status="skipped" number="912" repo="twill" count="0/2" age="4 h" data-goto="DETAIL"><x-title slot="title">Update the sample workspace</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-pull-request status="unavailable" number="909" draft="yes" repo="twill" count="?" age="6 h" data-goto="DETAIL-UNAVAILABLE"><x-title slot="title">Keep filters on refresh</x-title><x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label></x-pull-request>
+      <x-pull-request status="pending" number="128" repo="sprig" count="2/4" age="8 h" data-goto="DETAIL"><x-title slot="title">Cache the file index</x-title><x-label swatch="build">build</x-label></x-pull-request>
+      <x-pull-request status="failed" number="903" repo="twill" count="4/5" age="1 d" data-goto="DETAIL"><x-title slot="title">Retry interrupted uploads</x-title><x-label swatch="fix">fix</x-label></x-pull-request>
+      <x-pull-request status="none" number="121" repo="sprig" age="2 d" data-goto="DETAIL"><x-title slot="title">Describe the import format</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-pull-request status="passed" number="118" repo="sprig" count="4/4" age="3 d" data-goto="DETAIL-GREEN"><x-title slot="title">Sort folders by name</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+    </x-viewport>
+  </x-page>
+</template>
+
+<template data-state id="HOME-LOADING" data-screen="Home" data-summary="First opening"
+  data-label="Greenlight — First opening" data-route="monitor / Home" data-rules="§3, §8" data-kind="edge">
+  <x-page>
+    <x-header><x-button variant="secondary" aria-disabled="true">Refreshing…</x-button></x-header>
+    <x-viewport>
+      <x-quotas>
+        <x-agent name="Claude">
+          <x-message indent="agent">Loading…</x-message>
+        </x-agent>
+        <x-agent name="Codex">
+          <x-message indent="agent">Loading…</x-message>
+        </x-agent>
+        <x-agent name="Antigravity">
+          <x-message indent="agent">Loading…</x-message>
+        </x-agent>
+      </x-quotas>
+      <x-message>Loading…</x-message>
+    </x-viewport>
+  </x-page>
+</template>
+
+<template data-state id="HOME-EMPTY" data-screen="Home" data-summary="No open pull request"
+  data-label="Greenlight — No open pull request" data-route="monitor / Home" data-rules="§5, §7" data-kind="edge">
+  <x-page>
+    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="HOME-EMPTY">Refresh</x-button></x-header>
+    <x-viewport>
+      <x-quotas>
+        <x-agent name="Claude">
+          <x-quota window="5 h" percent="42" reset="resets in 2 h" used="▅▅▅▅▅" rest="▁▁│▁▁▁▁"></x-quota>
+          <x-quota window="Week" percent="70" reset="resets Mon 07:00" used="▅▅▅▅▅▅▅▅│" rest="▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Codex">
+          <x-quota window="5 h" percent="86" reset="in 1 h 55 min" tone="warning" used="▅▅▅▅▅▅▅│▅▅" rest="▁▁"></x-quota>
+          <x-quota window="Week" percent="53" reset="resets Mon 09:00" used="▅▅▅▅▅▅" rest="▁▁│▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Antigravity">
+          <x-quota window="5 h" percent="18" reset="in 1 h 17 min" used="▅▅" rest="▁▁▁▁▁▁│▁▁▁"></x-quota>
+          <x-quota window="Week" percent="100" reset="resets Sun 18:42" tone="full" used="▅▅▅▅▅▅▅▅▅│▅▅" rest=""></x-quota>
+        </x-agent>
+      </x-quotas>
+      <x-message>No open pull request.</x-message>
+    </x-viewport>
+  </x-page>
+</template>
+
+<template data-state id="HOME-OFFLINE" data-screen="Home" data-summary="Last list while offline"
+  data-label="Greenlight — Last list while offline" data-route="monitor / Home" data-rules="§8, §10" data-kind="error">
+  <x-page>
+    <x-header age="updated 18 min ago"><x-button variant="secondary" data-goto="HOME-OFFLINE">Refresh</x-button></x-header>
+    <x-viewport>
+      <x-quotas>
+        <x-agent name="Claude">
+          <x-quota window="5 h" percent="42" reset="resets in 2 h" used="▅▅▅▅▅" rest="▁▁│▁▁▁▁"></x-quota>
+          <x-quota window="Week" percent="70" reset="resets Mon 07:00" used="▅▅▅▅▅▅▅▅│" rest="▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Codex">
+          <x-quota window="5 h" percent="86" reset="in 1 h 55 min" tone="warning" used="▅▅▅▅▅▅▅│▅▅" rest="▁▁"></x-quota>
+          <x-quota window="Week" percent="53" reset="resets Mon 09:00" used="▅▅▅▅▅▅" rest="▁▁│▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Antigravity">
+          <x-quota window="5 h" percent="18" reset="in 1 h 17 min" used="▅▅" rest="▁▁▁▁▁▁│▁▁▁"></x-quota>
+          <x-quota window="Week" percent="100" reset="resets Sun 18:42" tone="full" used="▅▅▅▅▅▅▅▅▅│▅▅" rest=""></x-quota>
+        </x-agent>
+      </x-quotas>
+      <x-message tone="danger" gap="1">Could not reach GitHub.</x-message>
+      <x-heading>avery · 5</x-heading>
+      <x-pull-request status="failed" number="284" repo="reed" count="6/9" age="2 min" data-goto="DETAIL"><x-title slot="title">Restore the cursor after a split pan…</x-title><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> +1</x-pull-request>
+      <x-pull-request status="passed" number="281" repo="reed" count="8/8" age="14 min" data-goto="DETAIL-GREEN"><x-title slot="title">Keep search history across tabs</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+      <x-pull-request status="pending" number="76" repo="icebox" count="3/5" age="38 min" draft="yes" data-goto="DETAIL"><x-title slot="title">Align <x-wide-char>雪</x-wide-char> in the preview column</x-title><x-label swatch="tests">tests</x-label></x-pull-request>
+      <x-pull-request status="cancelled" number="275" repo="reed" count="1/4" age="1 h" data-goto="DETAIL"><x-title slot="title">Rebuild the release archive</x-title><x-label swatch="build">build</x-label></x-pull-request>
+      <x-pull-request status="none" number="69" repo="icebox" age="3 h" data-goto="DETAIL"><x-title slot="title">Document the key bindings</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-heading>acme · 6</x-heading>
+      <x-pull-request status="skipped" number="912" repo="twill" count="0/2" age="4 h" data-goto="DETAIL"><x-title slot="title">Update the sample workspace</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-pull-request status="unavailable" number="909" draft="yes" repo="twill" count="?" age="6 h" data-goto="DETAIL-UNAVAILABLE"><x-title slot="title">Keep filters on refresh</x-title><x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label></x-pull-request>
+      <x-pull-request status="pending" number="128" repo="sprig" count="2/4" age="8 h" data-goto="DETAIL"><x-title slot="title">Cache the file index</x-title><x-label swatch="build">build</x-label></x-pull-request>
+      <x-pull-request status="failed" number="903" repo="twill" count="4/5" age="1 d" data-goto="DETAIL"><x-title slot="title">Retry interrupted uploads</x-title><x-label swatch="fix">fix</x-label></x-pull-request>
+      <x-pull-request status="none" number="121" repo="sprig" age="2 d" data-goto="DETAIL"><x-title slot="title">Describe the import format</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-pull-request status="passed" number="118" repo="sprig" count="4/4" age="3 d" data-goto="DETAIL-GREEN"><x-title slot="title">Sort folders by name</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+    </x-viewport>
+  </x-page>
+</template>
+
+<template data-state id="HOME-QUOTA-PROBLEMS" data-screen="Home" data-summary="Timeout, sign-in and reset"
+  data-label="Greenlight — Timeout, sign-in and reset" data-route="monitor / Home" data-rules="§7, §10" data-kind="error">
+  <x-page>
+    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="HOME-QUOTA-PROBLEMS">Refresh</x-button></x-header>
+    <x-viewport>
+      <x-quotas>
+        <x-agent name="Claude">
+          <x-quota window="Week" percent="70" reset="resets Mon 07:00" tone="stale" used="▅▅▅▅▅▅▅▅│" rest="▁▁▁"></x-quota>
+          <x-message indent="agent">timed out · last reading 2 h ago</x-message>
+        </x-agent>
+        <x-agent name="Codex">
+          <x-message indent="agent">Not signed in. Run codex login.</x-message>
+        </x-agent>
+        <x-agent name="Antigravity">
+          <x-message indent="agent">5 h   reset · waiting for a new reading</x-message>
+          <x-quota window="Week" percent="100" reset="resets Sun 18:42" tone="full" used="▅▅▅▅▅▅▅▅▅│▅▅" rest=""></x-quota>
+        </x-agent>
+      </x-quotas>
+      <x-heading>avery · 5</x-heading>
+      <x-pull-request status="failed" number="284" repo="reed" count="6/9" age="2 min" data-goto="DETAIL"><x-title slot="title">Restore the cursor after a split pan…</x-title><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> +1</x-pull-request>
+      <x-pull-request status="passed" number="281" repo="reed" count="8/8" age="14 min" data-goto="DETAIL-GREEN"><x-title slot="title">Keep search history across tabs</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+      <x-pull-request status="pending" number="76" repo="icebox" count="3/5" age="38 min" draft="yes" data-goto="DETAIL"><x-title slot="title">Align <x-wide-char>雪</x-wide-char> in the preview column</x-title><x-label swatch="tests">tests</x-label></x-pull-request>
+      <x-pull-request status="cancelled" number="275" repo="reed" count="1/4" age="1 h" data-goto="DETAIL"><x-title slot="title">Rebuild the release archive</x-title><x-label swatch="build">build</x-label></x-pull-request>
+      <x-pull-request status="none" number="69" repo="icebox" age="3 h" data-goto="DETAIL"><x-title slot="title">Document the key bindings</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-heading>acme · 6</x-heading>
+      <x-pull-request status="skipped" number="912" repo="twill" count="0/2" age="4 h" data-goto="DETAIL"><x-title slot="title">Update the sample workspace</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-pull-request status="unavailable" number="909" draft="yes" repo="twill" count="?" age="6 h" data-goto="DETAIL-UNAVAILABLE"><x-title slot="title">Keep filters on refresh</x-title><x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label></x-pull-request>
+      <x-pull-request status="pending" number="128" repo="sprig" count="2/4" age="8 h" data-goto="DETAIL"><x-title slot="title">Cache the file index</x-title><x-label swatch="build">build</x-label></x-pull-request>
+      <x-pull-request status="failed" number="903" repo="twill" count="4/5" age="1 d" data-goto="DETAIL"><x-title slot="title">Retry interrupted uploads</x-title><x-label swatch="fix">fix</x-label></x-pull-request>
+      <x-pull-request status="none" number="121" repo="sprig" age="2 d" data-goto="DETAIL"><x-title slot="title">Describe the import format</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+      <x-pull-request status="passed" number="118" repo="sprig" count="4/4" age="3 d" data-goto="DETAIL-GREEN"><x-title slot="title">Sort folders by name</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+    </x-viewport>
+  </x-page>
+</template>
+
+<template data-state id="HOME-CONFIG" data-screen="Home" data-summary="Invalid owners"
+  data-label="Greenlight — Invalid owners" data-route="monitor / Home" data-rules="§9" data-kind="error">
+  <x-page>
+    <x-header><x-button variant="secondary" data-goto="HOME-CONFIG">Refresh</x-button></x-header>
+    <x-message tone="warning" gap="1">config.json: owners is not valid.</x-message>
+    <x-viewport>
+      <x-quotas>
+        <x-agent name="Claude">
+          <x-quota window="5 h" percent="42" reset="resets in 2 h" used="▅▅▅▅▅" rest="▁▁│▁▁▁▁"></x-quota>
+          <x-quota window="Week" percent="70" reset="resets Mon 07:00" used="▅▅▅▅▅▅▅▅│" rest="▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Codex">
+          <x-quota window="5 h" percent="86" reset="in 1 h 55 min" tone="warning" used="▅▅▅▅▅▅▅│▅▅" rest="▁▁"></x-quota>
+          <x-quota window="Week" percent="53" reset="resets Mon 09:00" used="▅▅▅▅▅▅" rest="▁▁│▁▁▁"></x-quota>
+        </x-agent>
+        <x-agent name="Antigravity">
+          <x-quota window="5 h" percent="18" reset="in 1 h 17 min" used="▅▅" rest="▁▁▁▁▁▁│▁▁▁"></x-quota>
+          <x-quota window="Week" percent="100" reset="resets Sun 18:42" tone="full" used="▅▅▅▅▅▅▅▅▅│▅▅" rest=""></x-quota>
+        </x-agent>
+      </x-quotas>
+      <x-message>Pull requests are not read. Fix config.json, then open Greenlight again.</x-message>
+    </x-viewport>
+  </x-page>
+</template>
+
+<template data-state id="DETAIL" data-screen="Detail" data-summary="Failed and pending checks"
+  data-label="Greenlight — Failed and pending checks" data-route="monitor / Detail" data-rules="§4, §6" data-kind="happy">
+  <x-page>
+    <x-header repository="reed #284"><x-button slot="back" variant="secondary" data-goto="HOME">Back</x-button></x-header>
+    <x-title>Restore the cursor after a split pane closes</x-title>
+    <x-metadata state="Open" author="avery" age="2 min" head="fix/split-cursor" base="main" added="86" removed="21"><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> <x-label swatch="docs">docs</x-label></x-metadata>
+    <x-checks status="failed" passed="▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅" failed="▅▅▅▅▅" pending="▅▅▅▅▅" rest="▁▁▁▁▁" counts="6 passed · 1 failed · 1 pending · 1 skipped">
+      <x-check status="failed">test / split panes</x-check>
+      <x-check status="pending">build / macOS</x-check>
+    </x-checks>
+    <x-button>Open on GitHub</x-button>
+    <x-description><x-text variant="heading">What changed</x-text>
+
+Closing a split used to send the cursor to
+the first line. Now the <x-text variant="italic">surviving</x-text> pane
+keeps its <x-text variant="bold">last cursor position</x-text>.
+
+<x-text variant="heading">How to test</x-text>
+
+1. Open a file and jump to line 24.
+2. Run <x-text variant="code">:split</x-text> and close the new pane.
+3. Check that the cursor stays on line 24.
+
+<x-text variant="quote">│ Also try a file with folded lines.</x-text>
+
+<x-text variant="heading">Coverage</x-text>
+
+[x] Horizontal and vertical splits
+[x] Nested panes
+[ ] Restore after reopening a session
+
+<x-text variant="heading">Implementation notes</x-text>
+
+Save the active line before changing focus.
+Clamp it to the new buffer length on restore.
+
+• Preserve the column when possible.
+  • Count wide characters as two cells.
+  • Keep tabs aligned with the gutter.
+• Skip panes that have already closed.
+
+See the <x-text variant="link">cursor guide</x-text> for more examples.</x-description>
+  </x-page>
+</template>
+
+<template data-state id="DETAIL-GREEN" data-screen="Detail" data-summary="All checks passed"
+  data-label="Greenlight — All checks passed" data-route="monitor / Detail" data-rules="§5, §6" data-kind="happy">
+  <x-page>
+    <x-header repository="reed #281"><x-button slot="back" variant="secondary" data-goto="HOME">Back</x-button></x-header>
+    <x-title>Keep search history across tabs</x-title>
+    <x-metadata state="Open" author="avery" age="14 min" head="search/history" base="main" added="18" removed="3"><x-label swatch="ui">ui</x-label></x-metadata>
+    <x-checks status="passed" passed="▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅" counts="8 passed"></x-checks>
+    <x-button>Open on GitHub</x-button>
+    <x-description><x-text variant="heading">Search history</x-text>
+
+Reuse the last query when opening a tab.
+Keep each workspace’s history separate.</x-description>
+  </x-page>
+</template>
+
+<template data-state id="DETAIL-UNAVAILABLE" data-screen="Detail" data-summary="Checks unavailable"
+  data-label="Greenlight — Checks unavailable" data-route="monitor / Detail" data-rules="§5, §6" data-kind="edge">
+  <x-page>
+    <x-header repository="twill #909"><x-button slot="back" variant="secondary" data-goto="HOME">Back</x-button></x-header>
+    <x-title>Keep filters on refresh</x-title>
+    <x-metadata state="Draft" author="avery" age="6 h" head="fix/filters" base="main" added="34" removed="8"><x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label></x-metadata>
+    <x-checks status="unavailable"></x-checks>
+    <x-button>Open on GitHub</x-button>
+    <x-description>No description.</x-description>
+  </x-page>
+</template>
+
+<template data-state id="DETAIL-GONE" data-screen="Detail" data-summary="Removed from the list"
+  data-label="Greenlight — Removed from the list" data-route="monitor / Detail" data-rules="§6, §8" data-kind="edge">
+  <x-page>
+    <x-header repository="reed #284"><x-button slot="back" variant="secondary" data-goto="HOME">Back</x-button></x-header>
+    <x-message tone="warning" gap="1">No longer in the list: merged, closed or filtered out.</x-message>
+    <x-title>Restore the cursor after a split pane closes</x-title>
+    <x-metadata state="Open" author="avery" age="2 min" head="fix/split-cursor" base="main" added="86" removed="21"><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> <x-label swatch="docs">docs</x-label></x-metadata>
+    <x-checks status="failed" passed="▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅" failed="▅▅▅▅▅" pending="▅▅▅▅▅" rest="▁▁▁▁▁" counts="6 passed · 1 failed · 1 pending · 1 skipped">
+      <x-check status="failed">test / split panes</x-check>
+      <x-check status="pending">build / macOS</x-check>
+    </x-checks>
+    <x-button>Open on GitHub</x-button>
+    <x-description><x-text variant="heading">What changed</x-text>
+
+Closing a split used to send the cursor to
+the first line. Now the <x-text variant="italic">surviving</x-text> pane
+keeps its <x-text variant="bold">last cursor position</x-text>.
+
+<x-text variant="heading">How to test</x-text>
+
+1. Open a file and jump to line 24.
+2. Run <x-text variant="code">:split</x-text> and close the new pane.
+3. Check that the cursor stays on line 24.
+
+<x-text variant="quote">│ Also try a file with folded lines.</x-text>
+
+<x-text variant="heading">Coverage</x-text>
+
+[x] Horizontal and vertical splits
+[x] Nested panes
+[ ] Restore after reopening a session
+
+<x-text variant="heading">Implementation notes</x-text>
+
+Save the active line before changing focus.
+Clamp it to the new buffer length on restore.
+
+• Preserve the column when possible.
+  • Count wide characters as two cells.
+  • Keep tabs aligned with the gutter.
+• Skip panes that have already closed.
+
+See the <x-text variant="link">cursor guide</x-text> for more examples.</x-description>
+  </x-page>
+</template>
+
+<template data-state id="WIDE-HOME" data-screen="Wide" data-summary="List focused"
+  data-label="Greenlight — List focused" data-route="monitor / Wide" data-rules="§3, §4, §5, §6, §7" data-kind="happy">
+  <x-page layout="wide">
+    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="WIDE-HOME">Refresh</x-button></x-header>
+    <x-columns focus="list">
+      <x-viewport slot="list">
+        <x-heading>avery · 5</x-heading>
+        <x-pull-request status="failed" number="284" repo="reed" count="6/9" age="2 min" selection="active" data-goto="WIDE-HOME"><x-title slot="title">Restore the cursor after a split pane closes</x-title><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> <x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="passed" number="281" repo="reed" count="8/8" age="14 min" data-goto="WIDE-HOME"><x-title slot="title">Keep search history across tabs</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+        <x-pull-request status="pending" number="76" repo="icebox" count="3/5" age="38 min" draft="yes" data-goto="WIDE-HOME"><x-title slot="title">Align <x-wide-char>雪</x-wide-char> in the preview column</x-title><x-label swatch="tests">tests</x-label></x-pull-request>
+        <x-pull-request status="cancelled" number="275" repo="reed" count="1/4" age="1 h" data-goto="WIDE-HOME"><x-title slot="title">Rebuild the release archive</x-title><x-label swatch="build">build</x-label></x-pull-request>
+        <x-pull-request status="none" number="69" repo="icebox" age="3 h" data-goto="WIDE-HOME"><x-title slot="title">Document the key bindings</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-heading>acme · 6</x-heading>
+        <x-pull-request status="skipped" number="912" repo="twill" count="0/2" age="4 h" data-goto="WIDE-HOME"><x-title slot="title">Update the sample workspace</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="unavailable" number="909" draft="yes" repo="twill" count="?" age="6 h" data-goto="WIDE-HOME"><x-title slot="title">Keep filters on refresh</x-title><x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label></x-pull-request>
+        <x-pull-request status="pending" number="128" repo="sprig" count="2/4" age="8 h" data-goto="WIDE-HOME"><x-title slot="title">Cache the file index</x-title><x-label swatch="build">build</x-label></x-pull-request>
+        <x-pull-request status="failed" number="903" repo="twill" count="4/5" age="1 d" data-goto="WIDE-HOME"><x-title slot="title">Retry interrupted uploads</x-title><x-label swatch="fix">fix</x-label></x-pull-request>
+        <x-pull-request status="none" number="121" repo="sprig" age="2 d" data-goto="WIDE-HOME"><x-title slot="title">Describe the import format</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="passed" number="118" repo="sprig" count="4/4" age="3 d" data-goto="WIDE-HOME"><x-title slot="title">Sort folders by name</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+      </x-viewport>
+      <x-viewport>
+        <x-quotas>
+          <x-agent name="Claude">
+            <x-quota window="5 h" percent="42" reset="resets in 2 h" used="▅▅▅▅▅" rest="▁▁│▁▁▁▁"></x-quota>
+            <x-quota window="Week" percent="70" reset="resets Mon 07:00" used="▅▅▅▅▅▅▅▅│" rest="▁▁▁"></x-quota>
+          </x-agent>
+          <x-agent name="Codex">
+            <x-quota window="5 h" percent="86" reset="resets in 1 h 55 min" tone="warning" used="▅▅▅▅▅▅▅│▅▅" rest="▁▁"></x-quota>
+            <x-quota window="Week" percent="53" reset="resets Mon 09:00" used="▅▅▅▅▅▅" rest="▁▁│▁▁▁"></x-quota>
+          </x-agent>
+          <x-agent name="Antigravity">
+            <x-quota window="5 h" percent="18" reset="resets in 1 h 17 min" used="▅▅" rest="▁▁▁▁▁▁│▁▁▁"></x-quota>
+            <x-quota window="Week" percent="100" reset="resets Sun 18:42" tone="full" used="▅▅▅▅▅▅▅▅▅│▅▅" rest=""></x-quota>
+          </x-agent>
+        </x-quotas>
+        <x-heading data-goto="WIDE-DETAIL">reed #284</x-heading>
+        <x-title data-goto="WIDE-DETAIL">Restore the cursor after a split pane closes</x-title>
+        <x-metadata data-goto="WIDE-DETAIL" state="Open" author="avery" age="2 min" head="fix/split-cursor" base="main" added="86" removed="21"><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> <x-label swatch="docs">docs</x-label></x-metadata>
+        <x-checks data-goto="WIDE-DETAIL" status="failed" passed="▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅" failed="▅▅▅▅▅▅" pending="▅▅▅▅▅▅" rest="▁▁▁▁▁▁▁" counts="6 passed · 1 failed · 1 pending · 1 skipped">
+          <x-check status="failed">test / split panes</x-check>
+          <x-check status="pending">build / macOS</x-check>
+        </x-checks>
+        <x-button size="compact" data-goto="WIDE-NO-BROWSER">Open on GitHub</x-button>
+        <x-description data-goto="WIDE-DETAIL"><x-text variant="heading">What changed</x-text>
+
+Closing a split used to send the cursor to
+the first line. Now the <x-text variant="italic">surviving</x-text> pane
+keeps its <x-text variant="bold">last cursor position</x-text>.
+
+<x-text variant="heading">How to test</x-text>
+
+1. Open a file and jump to line 24.
+2. Run <x-text variant="code">:split</x-text> and close the new pane.
+3. Check that the cursor stays on line 24.
+
+<x-text variant="quote">│ Also try a file with folded lines.</x-text>
+
+<x-text variant="heading">Coverage</x-text>
+
+[x] Horizontal and vertical splits
+[x] Nested panes
+[ ] Restore after reopening a session
+
+<x-text variant="heading">Implementation notes</x-text>
+
+Save the active line before changing focus.
+Clamp it to the new buffer length on restore.
+
+• Preserve the column when possible.
+  • Count wide characters as two cells.
+  • Keep tabs aligned with the gutter.
+• Skip panes that have already closed.
+
+See the <x-text variant="link">cursor guide</x-text> for more examples.</x-description>
+      </x-viewport>
+    </x-columns>
+  </x-page>
+</template>
+
+<template data-state id="WIDE-DETAIL" data-screen="Wide" data-summary="Detail focused and scrolled"
+  data-label="Greenlight — Detail focused and scrolled" data-route="monitor / Wide" data-rules="§3, §4, §6" data-kind="happy">
+  <x-page layout="wide">
+    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="WIDE-DETAIL">Refresh</x-button></x-header>
+    <x-columns focus="detail">
+      <x-viewport slot="list">
+        <x-heading>avery · 5</x-heading>
+        <x-pull-request status="failed" number="284" repo="reed" count="6/9" age="2 min" selection="inactive" data-goto="WIDE-HOME"><x-title slot="title">Restore the cursor after a split pane closes</x-title><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> <x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="passed" number="281" repo="reed" count="8/8" age="14 min" data-goto="WIDE-HOME"><x-title slot="title">Keep search history across tabs</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+        <x-pull-request status="pending" number="76" repo="icebox" count="3/5" age="38 min" draft="yes" data-goto="WIDE-HOME"><x-title slot="title">Align <x-wide-char>雪</x-wide-char> in the preview column</x-title><x-label swatch="tests">tests</x-label></x-pull-request>
+        <x-pull-request status="cancelled" number="275" repo="reed" count="1/4" age="1 h" data-goto="WIDE-HOME"><x-title slot="title">Rebuild the release archive</x-title><x-label swatch="build">build</x-label></x-pull-request>
+        <x-pull-request status="none" number="69" repo="icebox" age="3 h" data-goto="WIDE-HOME"><x-title slot="title">Document the key bindings</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-heading>acme · 6</x-heading>
+        <x-pull-request status="skipped" number="912" repo="twill" count="0/2" age="4 h" data-goto="WIDE-HOME"><x-title slot="title">Update the sample workspace</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="unavailable" number="909" draft="yes" repo="twill" count="?" age="6 h" data-goto="WIDE-HOME"><x-title slot="title">Keep filters on refresh</x-title><x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label></x-pull-request>
+        <x-pull-request status="pending" number="128" repo="sprig" count="2/4" age="8 h" data-goto="WIDE-HOME"><x-title slot="title">Cache the file index</x-title><x-label swatch="build">build</x-label></x-pull-request>
+        <x-pull-request status="failed" number="903" repo="twill" count="4/5" age="1 d" data-goto="WIDE-HOME"><x-title slot="title">Retry interrupted uploads</x-title><x-label swatch="fix">fix</x-label></x-pull-request>
+        <x-pull-request status="none" number="121" repo="sprig" age="2 d" data-goto="WIDE-HOME"><x-title slot="title">Describe the import format</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="passed" number="118" repo="sprig" count="4/4" age="3 d" data-goto="WIDE-HOME"><x-title slot="title">Sort folders by name</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+      </x-viewport>
+      <x-viewport offset="10">
+        <x-quotas>
+          <x-agent name="Claude">
+            <x-quota window="5 h" percent="42" reset="resets in 2 h" used="▅▅▅▅▅" rest="▁▁│▁▁▁▁"></x-quota>
+            <x-quota window="Week" percent="70" reset="resets Mon 07:00" used="▅▅▅▅▅▅▅▅│" rest="▁▁▁"></x-quota>
+          </x-agent>
+          <x-agent name="Codex">
+            <x-quota window="5 h" percent="86" reset="resets in 1 h 55 min" tone="warning" used="▅▅▅▅▅▅▅│▅▅" rest="▁▁"></x-quota>
+            <x-quota window="Week" percent="53" reset="resets Mon 09:00" used="▅▅▅▅▅▅" rest="▁▁│▁▁▁"></x-quota>
+          </x-agent>
+          <x-agent name="Antigravity">
+            <x-quota window="5 h" percent="18" reset="resets in 1 h 17 min" used="▅▅" rest="▁▁▁▁▁▁│▁▁▁"></x-quota>
+            <x-quota window="Week" percent="100" reset="resets Sun 18:42" tone="full" used="▅▅▅▅▅▅▅▅▅│▅▅" rest=""></x-quota>
+          </x-agent>
+        </x-quotas>
+        <x-heading>reed #284</x-heading>
+        <x-title>Restore the cursor after a split pane closes</x-title>
+        <x-metadata state="Open" author="avery" age="2 min" head="fix/split-cursor" base="main" added="86" removed="21"><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> <x-label swatch="docs">docs</x-label></x-metadata>
+        <x-checks status="failed" passed="▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅" failed="▅▅▅▅▅▅" pending="▅▅▅▅▅▅" rest="▁▁▁▁▁▁▁" counts="6 passed · 1 failed · 1 pending · 1 skipped">
+          <x-check status="failed">test / split panes</x-check>
+          <x-check status="pending">build / macOS</x-check>
+        </x-checks>
+        <x-button size="compact">Open on GitHub</x-button>
+        <x-description><x-text variant="heading">What changed</x-text>
+
+Closing a split used to send the cursor to
+the first line. Now the <x-text variant="italic">surviving</x-text> pane
+keeps its <x-text variant="bold">last cursor position</x-text>.
+
+<x-text variant="heading">How to test</x-text>
+
+1. Open a file and jump to line 24.
+2. Run <x-text variant="code">:split</x-text> and close the new pane.
+3. Check that the cursor stays on line 24.
+
+<x-text variant="quote">│ Also try a file with folded lines.</x-text>
+
+<x-text variant="heading">Coverage</x-text>
+
+[x] Horizontal and vertical splits
+[x] Nested panes
+[ ] Restore after reopening a session
+
+<x-text variant="heading">Implementation notes</x-text>
+
+Save the active line before changing focus.
+Clamp it to the new buffer length on restore.
+
+• Preserve the column when possible.
+  • Count wide characters as two cells.
+  • Keep tabs aligned with the gutter.
+• Skip panes that have already closed.
+
+See the <x-text variant="link">cursor guide</x-text> for more examples.</x-description>
+      </x-viewport>
+    </x-columns>
+  </x-page>
+</template>
+
+<template data-state id="WIDE-NO-BROWSER" data-screen="Wide" data-summary="Browser unavailable"
+  data-label="Greenlight — Browser unavailable" data-route="monitor / Wide" data-rules="§4" data-kind="error">
+  <x-page layout="wide">
+    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="WIDE-NO-BROWSER">Refresh</x-button></x-header>
+    <x-columns focus="list" footer="present">
+      <x-viewport slot="list">
+        <x-heading>avery · 5</x-heading>
+        <x-pull-request status="failed" number="284" repo="reed" count="6/9" age="2 min" selection="active" data-goto="WIDE-HOME"><x-title slot="title">Restore the cursor after a split pane closes</x-title><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> <x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="passed" number="281" repo="reed" count="8/8" age="14 min" data-goto="WIDE-HOME"><x-title slot="title">Keep search history across tabs</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+        <x-pull-request status="pending" number="76" repo="icebox" count="3/5" age="38 min" draft="yes" data-goto="WIDE-HOME"><x-title slot="title">Align <x-wide-char>雪</x-wide-char> in the preview column</x-title><x-label swatch="tests">tests</x-label></x-pull-request>
+        <x-pull-request status="cancelled" number="275" repo="reed" count="1/4" age="1 h" data-goto="WIDE-HOME"><x-title slot="title">Rebuild the release archive</x-title><x-label swatch="build">build</x-label></x-pull-request>
+        <x-pull-request status="none" number="69" repo="icebox" age="3 h" data-goto="WIDE-HOME"><x-title slot="title">Document the key bindings</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-heading>acme · 6</x-heading>
+        <x-pull-request status="skipped" number="912" repo="twill" count="0/2" age="4 h" data-goto="WIDE-HOME"><x-title slot="title">Update the sample workspace</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="unavailable" number="909" draft="yes" repo="twill" count="?" age="6 h" data-goto="WIDE-HOME"><x-title slot="title">Keep filters on refresh</x-title><x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label></x-pull-request>
+        <x-pull-request status="pending" number="128" repo="sprig" count="2/4" age="8 h" data-goto="WIDE-HOME"><x-title slot="title">Cache the file index</x-title><x-label swatch="build">build</x-label></x-pull-request>
+        <x-pull-request status="failed" number="903" repo="twill" count="4/5" age="1 d" data-goto="WIDE-HOME"><x-title slot="title">Retry interrupted uploads</x-title><x-label swatch="fix">fix</x-label></x-pull-request>
+        <x-pull-request status="none" number="121" repo="sprig" age="2 d" data-goto="WIDE-HOME"><x-title slot="title">Describe the import format</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="passed" number="118" repo="sprig" count="4/4" age="3 d" data-goto="WIDE-HOME"><x-title slot="title">Sort folders by name</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+      </x-viewport>
+      <x-viewport>
+        <x-quotas>
+          <x-agent name="Claude">
+            <x-quota window="5 h" percent="42" reset="resets in 2 h" used="▅▅▅▅▅" rest="▁▁│▁▁▁▁"></x-quota>
+            <x-quota window="Week" percent="70" reset="resets Mon 07:00" used="▅▅▅▅▅▅▅▅│" rest="▁▁▁"></x-quota>
+          </x-agent>
+          <x-agent name="Codex">
+            <x-quota window="5 h" percent="86" reset="resets in 1 h 55 min" tone="warning" used="▅▅▅▅▅▅▅│▅▅" rest="▁▁"></x-quota>
+            <x-quota window="Week" percent="53" reset="resets Mon 09:00" used="▅▅▅▅▅▅" rest="▁▁│▁▁▁"></x-quota>
+          </x-agent>
+          <x-agent name="Antigravity">
+            <x-quota window="5 h" percent="18" reset="resets in 1 h 17 min" used="▅▅" rest="▁▁▁▁▁▁│▁▁▁"></x-quota>
+            <x-quota window="Week" percent="100" reset="resets Sun 18:42" tone="full" used="▅▅▅▅▅▅▅▅▅│▅▅" rest=""></x-quota>
+          </x-agent>
+        </x-quotas>
+        <x-heading data-goto="WIDE-DETAIL">reed #284</x-heading>
+        <x-title data-goto="WIDE-DETAIL">Restore the cursor after a split pane closes</x-title>
+        <x-metadata data-goto="WIDE-DETAIL" state="Open" author="avery" age="2 min" head="fix/split-cursor" base="main" added="86" removed="21"><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> <x-label swatch="docs">docs</x-label></x-metadata>
+        <x-checks data-goto="WIDE-DETAIL" status="failed" passed="▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅" failed="▅▅▅▅▅▅" pending="▅▅▅▅▅▅" rest="▁▁▁▁▁▁▁" counts="6 passed · 1 failed · 1 pending · 1 skipped">
+          <x-check status="failed">test / split panes</x-check>
+          <x-check status="pending">build / macOS</x-check>
+        </x-checks>
+        <x-button size="compact">Open on GitHub</x-button>
+        <x-description data-goto="WIDE-DETAIL"><x-text variant="heading">What changed</x-text>
+
+Closing a split used to send the cursor to
+the first line. Now the <x-text variant="italic">surviving</x-text> pane
+keeps its <x-text variant="bold">last cursor position</x-text>.
+
+<x-text variant="heading">How to test</x-text>
+
+1. Open a file and jump to line 24.
+2. Run <x-text variant="code">:split</x-text> and close the new pane.
+3. Check that the cursor stays on line 24.
+
+<x-text variant="quote">│ Also try a file with folded lines.</x-text>
+
+<x-text variant="heading">Coverage</x-text>
+
+[x] Horizontal and vertical splits
+[x] Nested panes
+[ ] Restore after reopening a session
+
+<x-text variant="heading">Implementation notes</x-text>
+
+Save the active line before changing focus.
+Clamp it to the new buffer length on restore.
+
+• Preserve the column when possible.
+  • Count wide characters as two cells.
+  • Keep tabs aligned with the gutter.
+• Skip panes that have already closed.
+
+See the <x-text variant="link">cursor guide</x-text> for more examples.</x-description>
+      </x-viewport>
+    </x-columns>
+    <x-message tone="warning">No browser on this host. Ctrl+click the button.</x-message>
+  </x-page>
+</template>
+
+<!-- The kit, then the additions of the specs this one builds on that it uses (their codes in
+     KIT_FROM, a spec before the specs that extend its additions), then this spec's own,
+     <CODE>.kit.js. Each is fetched fresh: a cached copy would show an older kit than the file. A
+     spec's additions are gone once its plans built them into kit.js: the Lint then asks to drop
+     its code from KIT_FROM. -->
+<script>
+  const KIT_FROM = [];
+  window.KIT_MISSING = [];
+  for (const c of ['', ...KIT_FROM, document.title.split(' — ')[0]]) {
+    const f = c ? c + '.kit.js' : 'kit.js', listed = c && KIT_FROM.includes(c);
+    document.write('<script src="' + f + '?v=' + Date.now() + '"' + (listed ? ' onerror="KIT_MISSING.push(\'' + f + '\')"' : '') + '><\/script>');
+  }
+</script>
+<!-- Viewer: no need to edit below. -->
+<script>
+(() => {
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const KIT = window.KIT;
+  document.body.className = 'viewer';
+  if (!KIT || !KIT.components) {
+    document.body.insertAdjacentHTML('beforeend', `<p class="nokit">No kit: this page needs the project's
+      kit.js next to it, in docs/specs/mockups/, built from the plugin's templates/kit.js.</p>`);
+    return;
+  }
+  // kit.js holds only what the codebase has. The specs' additions merge into it, each entry new.
+  const problems = [];
+  for (const f of window.KIT_MISSING || []) problems.push(`${f} is not found: drop it from KIT_FROM if its plans built it into kit.js`);
+  KIT.tokens = KIT.tokens || {}; KIT.themes = KIT.themes || {}; KIT.newTokens = [...(KIT.newTokens || [])];
+  const addedBy = {}, isToken = (k) => Object.hasOwn(KIT.tokens, k) || Object.values(KIT.themes).some((v) => Object.hasOwn(v, k));
+  for (const a of window.KIT_ADD || []) {
+    const from = `${a.spec || '?'}.kit.js`;
+    const clash = (name) => problems.push(`${from}: ${name} is ${addedBy[name] ? `added by ${addedBy[name]} too` : 'in the kit already'}`);
+    if (a.rules) problems.push(`${from}: rules go in kit.js, for every spec`);
+    const fresh = new Set();
+    for (const k of new Set([...Object.keys(a.tokens || {}), ...Object.values(a.themes || {}).flatMap(Object.keys)])) {
+      if (isToken(k)) clash(`--${k}`); else { fresh.add(k); addedBy[`--${k}`] = from; KIT.newTokens.push(k); }
+    }
+    for (const [k, v] of Object.entries(a.tokens || {})) if (fresh.has(k)) KIT.tokens[k] = v;
+    for (const [t, vs] of Object.entries(a.themes || {})) {
+      if (!KIT.themes[t]) { problems.push(`${from}: the kit has no theme ${t}`); continue; }
+      for (const [k, v] of Object.entries(vs)) if (fresh.has(k)) KIT.themes[t][k] = v;
+    }
+    for (const [tag, c] of Object.entries(a.components || {})) {
+      const b = KIT.components[tag];
+      if (c.source && c.source !== 'new') problems.push(`${from}: ${tag} has a source: a component the codebase has goes in kit.js`);
+      if (!b) { KIT.components[tag] = { ...c, source: 'new', addedIn: from }; addedBy[tag] = from; continue; }
+      if (Object.keys(c).some((k) => k !== 'attrs' && k !== 'css')) { clash(tag); continue; }
+      // A new attribute of an existing component has no default: its uses so far stay as they are.
+      b.attrs = { ...b.attrs }; b.new = { ...b.new }; b.optional = [...(b.optional || [])];
+      let took = false;
+      for (const [at, vals] of Object.entries(c.attrs || {})) for (const v of vals) {
+        if ((b.attrs[at] || []).includes(v)) { problems.push(`${from}: ${tag} has ${at}="${v}" already`); continue; }
+        if (!b.attrs[at]) b.optional.push(at);
+        b.attrs[at] = [...(b.attrs[at] || []), v]; b.new[at] = [...(b.new[at] || []), v]; took = true;
+      }
+      if (took) b.css = (b.css || '') + (c.css || '');
+    }
+  }
+  const comps = Object.assign(Object.create(null), KIT.components);
+  const states = [...document.querySelectorAll('template[data-state]')];
+  const screens = [...new Set(states.map((s) => s.dataset.screen))];
+  const ordered = screens.flatMap((sc) => states.filter((s) => s.dataset.screen === sc));
+  const ids = new Set(states.map((s) => s.id));
+  const code = document.title.split(' — ')[0];
+
+  // Lint: a state composes kit components only; the kit uses its tokens only.
+  const literal = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch|lab|lch)a?\(|(?<![\w-])\d*\.?\d+(?:px|rem|em|pt|vh|vw|ch|ex|vmin|vmax)\b|\b(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink|navy|teal|silver)\b/gi;
+  const allowedLiteral = new Set(['0px', '1px', '100vh', '100vw']);
+  const tokenNames = new Set([...Object.keys(KIT.tokens || {}), ...Object.values(KIT.themes || {}).flatMap(Object.keys)]);
+  const checkCss = (where, css) => {
+    const bare = String(css || '').replace(/\/\*[\s\S]*?\*\//g, '');
+    const values = [...bare.matchAll(/(?:^|[{;\s])(--?[\w-]+|[a-z-]+)\s*:\s*([^;{}]+)/gi)].filter(([, prop]) => !prop.startsWith('--')).map(([, , v]) => v).join(';');
+    for (const m of values.match(literal) || []) if (!allowedLiteral.has(m.toLowerCase())) problems.push(`${where}: literal value ${m}, use a token`);
+    for (const [, name] of bare.matchAll(/var\(--([\w-]+)/g)) if (!tokenNames.has(name)) problems.push(`${where}: no token --${name}`);
+  };
+  const themeKeys = Object.entries(KIT.themes || {}).map(([t, v]) => [t, Object.keys(v).sort().join()]);
+  for (const [t, keys] of themeKeys) if (keys !== themeKeys[0][1]) problems.push(`kit: theme ${t} does not name the same tokens as ${themeKeys[0][0]}`);
+  checkCss('kit base', KIT.base);
+  for (const t of KIT.newTokens || []) if (!tokenNames.has(t)) problems.push(`kit: new token --${t} has no value`);
+  for (const [tag, c] of Object.entries(comps)) {
+    if (!/^[a-z]+-[a-z0-9-]+$/.test(tag) || /^(annotation-xml|color-profile|font-face.*|missing-glyph)$/.test(tag)) problems.push(`kit: ${tag} is not a custom element name, such as x-button`);
+    if (!c.source) problems.push(`kit ${tag}: no source, the real component it stands for`);
+    checkCss(`kit ${tag}`, c.css);
+    if (/\sstyle\s*=|<style/i.test(c.html || '')) problems.push(`kit ${tag}: styles in its html, put them in its css`);
+  }
+  const usage = Object.fromEntries(Object.keys(comps).map((t) => [t, new Set()]));
+  for (const s of states) {
+    for (const el of s.content.querySelectorAll('*')) {
+      const tag = el.localName, c = comps[tag];
+      if (!c) { problems.push(`${s.id}: <${tag}> is not a kit component`); continue; }
+      usage[tag].add(s.id);
+      for (const { name, value } of el.attributes) {
+        if (name === 'class' || name === 'style') problems.push(`${s.id}: <${tag} ${name}>, use a variant`);
+        else if (name === 'data-goto') { if (!ids.has(value)) problems.push(`${s.id}: data-goto="${value}" leads to no state`); }
+        else if (Object.hasOwn(c.attrs || {}, name)) { if (!c.attrs[name].includes(value)) problems.push(`${s.id}: <${tag} ${name}="${value}">, not one of ${c.attrs[name].join(', ')}`); }
+        else if (!(c.props || []).includes(name) && name !== 'slot' && !name.startsWith('aria-')) problems.push(`${s.id}: <${tag}> has no attribute ${name}`);
+      }
+    }
+  }
+  // breaches[i]: the elements rule i finds, or -1 when its check fails.
+  const rules = (Array.isArray(KIT.rules) ? KIT.rules : []).map((r) => r && typeof r === 'object' ? r : {}), breaches = rules.map(() => 0);
+  rules.forEach((r, i) => {
+    if (typeof r.rule !== 'string' || !r.rule) problems.push(`kit: rule ${i + 1} has no text`);
+    if (r.enforced !== undefined && (typeof r.enforced !== 'string' || r.check === undefined)) problems.push(`kit: rule ${i + 1}: enforced is the path of the code's check, for a rule with a check`);
+    if (r.check === undefined) return;
+    if (typeof r.check !== 'function') { breaches[i] = -1; problems.push(`kit: rule ${i + 1}: its check is not a function`); return; }
+    for (const s of states) for (const el of s.content.querySelectorAll('*')) {
+      let bad;
+      try { bad = r.check(el); } catch (e) { bad = false; if (breaches[i] >= 0) problems.push(`kit: rule ${i + 1}: its check fails, ${e.message}`); breaches[i] = -1; }
+      if (bad) { if (breaches[i] >= 0) breaches[i]++; problems.push(`${s.id}: <${el.localName}> breaks the rule "${r.rule}"`); }
+    }
+  });
+
+  // The frame: tokens, the kit's components as custom elements, then a state or a panel.
+  const tokenCss = () => `:root{${Object.entries(KIT.tokens || {}).map(([k, v]) => `--${k}:${v};`).join('')}}` +
+    Object.entries(KIT.themes || {}).map(([t, v]) => `:root[data-theme="${t}"]{${Object.entries(v).map(([k, x]) => `--${k}:${x};`).join('')}}`).join('');
+  const runtime = () => {
+    const fill = (el, h) => h.replace(/\{\{([\w-]+)\}\}/g, (_, n) => String(el.getAttribute(n) ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`));
+    for (const [tag, c] of Object.entries(window.KIT.components)) try {
+      customElements.define(tag, class extends HTMLElement {
+        connectedCallback() {
+          if (this.shadowRoot) return;
+          for (const [a, v] of Object.entries(c.attrs || {})) if (!this.hasAttribute(a) && !(c.optional || []).includes(a)) this.setAttribute(a, v[0]);
+          this.attachShadow({ mode: 'open' }).innerHTML = `<style>:host{display:block}${c.css || ''}</style>${fill(this, c.html || '<slot></slot>')}`;
+        }
+      });
+    } catch (err) { console.warn('mockup: cannot define', tag, err.message); }
+    document.addEventListener('click', (e) => { const t = e.composedPath().find((n) => n.dataset?.goto);
+      if (t) { e.preventDefault(); parent.postMessage({ mockupGoto: t.dataset.goto }, '*'); } });
+    if (document.documentElement.dataset.panel) return;
+    document.addEventListener('keydown', (e) => { if (/^Arrow/.test(e.key) && !e.composedPath().some((n) => n.matches?.('input,textarea,select,[contenteditable]'))) {
+      e.preventDefault(); parent.postMessage({ mockupKey: e.key }, '*'); } });
+    // Inspect: name the component under the pointer, open its Kit page on click.
+    if (!document.documentElement.dataset.inspect) return;
+    const comps = window.KIT.components, names = window.KIT_NAMES;
+    const compAt = (e) => e.composedPath().find((n) => n.localName && Object.hasOwn(comps, n.localName));
+    let tip, hover;
+    document.addEventListener('mouseover', (e) => {
+      const el = compAt(e); if (el === hover) return;
+      hover?.removeAttribute('data-inspect-hover'); hover = el;
+      if (!tip) { tip = document.createElement('div'); document.documentElement.appendChild(tip);
+        tip.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;font:600 11px/1.4 ui-monospace,monospace;' +
+          'background:#1d4ed8;color:#fff;padding:3px 7px;border-radius:4px;white-space:nowrap;box-shadow:0 2px 8px #0005'; }
+      if (!el) { tip.style.display = 'none'; return; }
+      el.setAttribute('data-inspect-hover', '');
+      const vars = Object.keys(comps[el.localName].attrs || {}).map((a) => el.getAttribute(a)).filter(Boolean);
+      tip.textContent = [names[el.localName], ...vars].join(' · ');
+      const r = el.getBoundingClientRect();
+      tip.style.display = 'block';
+      tip.style.left = Math.max(4, Math.min(r.left, innerWidth - tip.offsetWidth - 4)) + 'px';
+      tip.style.top = (r.top >= 24 ? r.top - 22 : r.bottom + 4) + 'px';
+    });
+    document.addEventListener('click', (e) => { const el = compAt(e); if (!el) return;
+      e.preventDefault(); e.stopPropagation(); parent.postMessage({ mockupKit: el.localName }, '*'); }, true);
+  };
+  const kitJson = JSON.stringify(KIT).replace(/</g, '\\u003c');
+  const page = (body, extraCss = '', insp = false) => `<!DOCTYPE html><html data-theme="${theme}"${extraCss ? ' data-panel="1"' : ''}${insp ? ' data-inspect="1"' : ''}><head><meta charset="utf-8">
+    <style>${tokenCss()}${KIT.base || ''}[data-goto]{cursor:pointer}${flow ? '[data-goto]{outline:2px dashed #f59e0b;outline-offset:2px}' : ''}${insp ? inspectCss : ''}${extraCss}</style>
+    <script>window.KIT=${kitJson};window.KIT_NAMES=${namesJson};(${runtime})()<\/script></head><body>${body}</body></html>`;
+
+  // Kit pages, Storybook-like: the tokens, then one page per component this mockup uses.
+  const used = Object.keys(comps).filter((t) => usage[t].size);
+  const kitItems = ['tokens', ...(rules.length ? ['rules'] : []), ...used];
+  const sources = (c) => [].concat(c.source).join(', ');
+  const isNew = (c, a, v) => c.source === 'new' || (c.new?.[a] || []).includes(v);
+  const nameOf = (tag) => comps[tag].name || tag.split('-').slice(1).map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+  const namesJson = JSON.stringify(Object.fromEntries(Object.keys(comps).map((t) => [t, nameOf(t)]))).replace(/</g, '\\u003c');
+  const inspectCss = `${Object.keys(comps).join(',')}{outline:1px dashed #3b82f680;outline-offset:-1px;cursor:help}
+    [data-inspect-hover]{outline:2px solid #3b82f6!important;outline-offset:-2px}`;
+  const panelCss = `.p{font:13px/1.5 system-ui,sans-serif;padding:32px 40px 64px;max-width:1040px}
+    .p *{box-sizing:border-box}
+    .p .dim{opacity:.62}.p code,.p .mono{font:12px/1.4 ui-monospace,monospace}
+    .p h1{font:600 24px/1.2 system-ui,sans-serif;margin:0 0 6px}.p .lead{margin:0 0 6px;font-size:14px}
+    .p .tags{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+    .p .tag{font:11px/1 ui-monospace,monospace;padding:4px 8px;border:1px solid;border-radius:999px}
+    .p .new{color:#d97706;border-color:#d9770666;font-weight:600}
+    .p h2{font:600 11px/1 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;opacity:.62;margin:36px 0 12px}
+    .p .attr{margin:0 0 20px}.p .attr>.mono{display:block;margin:0 0 8px;opacity:.62}
+    .p .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+    .p .tile{border:1px solid;border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+    .p .canvas{padding:24px;flex:1;display:grid;align-items:center;max-height:260px;overflow:hidden}
+    .p .cap{display:flex;justify-content:space-between;gap:8px;padding:8px 12px;border-top:1px solid}
+    .p table{border-collapse:collapse;width:100%}.p th{text-align:left;font-weight:600;opacity:.62;font-size:12px}
+    .p th,.p td{padding:8px 12px 8px 0;border-bottom:1px solid;vertical-align:top}
+    .p .vals{display:flex;flex-wrap:wrap;gap:6px}.p a{color:inherit}
+    .p .links{display:flex;flex-wrap:wrap;gap:8px}.p .links a{text-decoration:none}
+    .p .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+    .p .sw{height:64px;border-bottom:1px solid}.p .meas{display:flex;align-items:center;gap:12px}
+    .p .bar{height:12px;border-radius:2px;background:currentColor;opacity:.45;flex-shrink:0}
+    .p .corner{width:28px;height:28px;border:2px solid;border-right:0;border-bottom:0;opacity:.6;flex-shrink:0}
+    .p .scale td:first-child{width:220px}.p li{font:12px/1.6 ui-monospace,monospace}
+    .p .line{border-color:color-mix(in srgb,currentColor 16%,transparent)}.p .tag.new{border-color:#d9770666}`;
+  const line = 'class="line"';
+  const newTok = (k) => (KIT.newTokens || []).includes(k) ? ' <span class="tag new">new</span>' : '';
+  const tokensPage = () => {
+    const all = { ...(KIT.tokens || {}), ...(KIT.themes?.[theme] || {}) };
+    const isColor = (v) => /^(#|rgb|hsl|oklch|color\()/i.test(String(v).trim());
+    const colors = Object.entries(all).filter(([, v]) => isColor(v));
+    const lengths = Object.entries(all).filter(([k, v]) => !isColor(v) && /^-?\d*\.?\d+(px|rem|em)$/.test(String(v).trim()));
+    const other = Object.entries(all).filter(([k]) => !colors.some(([c]) => c === k) && !lengths.some(([c]) => c === k));
+    const sizeRow = ([k, v]) => /font-size/.test(k)
+      ? `<tr><td ${line}><code>--${esc(k)}${newTok(k)}</code></td><td ${line}><span style="font-size:${esc(v)}">Aa</span> <span class="dim mono">${esc(v)}</span></td></tr>`
+      : `<tr><td ${line}><code>--${esc(k)}${newTok(k)}</code></td><td ${line}><div class="meas">${/radius/.test(k)
+        ? `<div class="corner" style="border-top-left-radius:${esc(v)}"></div>`
+        : `<div class="bar" style="width:min(${esc(v)},100%)"></div>`}<span class="dim mono">${esc(v)}</span></div></td></tr>`;
+    return `<div class="p"><h1>Tokens</h1><p class="lead dim">${esc(KIT.target || '')} · ${esc(KIT.tokensSource || '')} · theme ${esc(theme)}</p>
+      <h2>Colors</h2><div class="swatches">${colors.map(([k, v]) => `<div class="tile line"><div class="sw line" style="background:${esc(v)}"></div>
+        <div class="cap line" style="border:0;flex-direction:column;gap:2px"><code>--${esc(k)}${newTok(k)}</code><span class="dim mono">${esc(v)}</span></div></div>`).join('')}</div>
+      <h2>Sizes</h2><table class="scale">${lengths.map(sizeRow).join('')}</table>
+      ${other.length ? `<h2>Other</h2><table class="scale">${other.map(([k, v]) => `<tr><td ${line}><code>--${esc(k)}</code></td><td ${line}><span class="mono">${esc(v)}</span></td></tr>`).join('')}</table>` : ''}</div>`;
+  };
+  const componentPage = (tag) => {
+    const c = comps[tag], attrs = Object.entries(c.attrs || {});
+    const props = (c.props || []).map((p) => ` ${p}="${esc(p)}"`).join('');
+    const one = (attr) => `<${tag}${props}${attr}>${c.sample || ''}</${tag}>`;
+    const tile = (attr, label, fresh) => `<div class="tile line"><div class="canvas">${one(attr)}</div>
+      <div class="cap line"><code>${label}</code>${fresh ? '<span class="tag new">new</span>' : ''}</div></div>`;
+    const variants = attrs.length
+      ? attrs.map(([a, vals]) => `<div class="attr"><span class="mono">${esc(a)}</span><div class="tiles">${vals.map((v) =>
+          tile(` ${a}="${esc(v)}"`, esc(v), isNew(c, a, v))).join('')}</div></div>`).join('')
+      : `<div class="tiles">${tile('', 'default', c.source === 'new')}</div>`;
+    const api = [...attrs.map(([a, vals]) => `<tr><td ${line}><code>${esc(a)}</code></td><td ${line}><div class="vals">${vals.map((v) =>
+        `<span class="tag ${isNew(c, a, v) ? 'new' : 'line'}">${esc(v)}</span>`).join('')}</div></td><td ${line}>${(c.optional || []).includes(a) ? '<span class="dim">none</span>' : `<code>${esc(vals[0])}</code>`}</td></tr>`),
+      ...(c.props || []).map((p) => `<tr><td ${line}><code>${esc(p)}</code></td><td ${line}><span class="dim">text</span></td><td ${line}></td></tr>`)].join('');
+    return `<div class="p"><h1>${esc(nameOf(tag))}</h1><p class="lead">${esc(c.summary || '')}</p>
+      <div class="tags">${c.source === 'new' ? `<span class="tag new">new · ${esc(c.addedIn || 'kit.js')} · a plan builds it</span>` : `<span class="tag line">${esc(sources(c))}</span>`}${c.note ? `<span class="tag line">${esc(c.note)}</span>` : ''}
+        <span class="tag line" title="Its tag in a state">&lt;${esc(tag)}&gt;</span></div>
+      <h2>Variants</h2>${variants}
+      ${api ? `<h2>API</h2><table><tr><th ${line}>Attribute</th><th ${line}>Values</th><th ${line}>Default</th></tr>${api}</table>` : ''}
+      <h2>Used in</h2><div class="links">${[...usage[tag]].map((id) => `<a href="#" class="tag line" data-goto="${esc(id)}">${esc(id)}</a>`).join('')}</div></div>`;
+  };
+  const rulesPage = () => `<div class="p"><h1>Rules</h1><p class="lead dim">The design rules this project decided: every mockup and every plan follows them.</p>
+    <table><tr><th ${line}>Rule</th><th ${line}>Lint</th><th ${line}>In the code</th></tr>${rules.map((r, i) => `<tr><td ${line}>${esc(r.rule || '')}</td><td ${line}>${r.check === undefined
+      ? '<span class="dim">by review</span>' : `<span class="tag ${breaches[i] ? 'new' : 'line'}">${breaches[i] < 0 ? 'its check fails' : breaches[i] ? breaches[i] + ' to fix' : 'checked ✓'}</span>`}</td>
+      <td ${line}>${r.enforced ? `<span class="tag line">${esc(r.enforced)}</span>` : r.check === undefined ? '<span class="dim">by review</span>' : '<span class="tag new">new · a plan checks it</span>'}</td></tr>`).join('')}</table></div>`;
+  const lintPanel = () => page(`<div class="p"><h1>Lint</h1><p class="lead dim">${problems.length ? problems.length + ' to fix' : 'Clean: every state composes kit components; the kit uses its tokens.'}</p>
+    <ul>${problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>`, panelCss);
+
+  let theme = 'dark', flow = false, inspect = false, mode = 'state', kitIndex = 0;
+  const hashIndex = () => {
+    let id = location.hash.slice(3);
+    try { id = decodeURIComponent(id); } catch {}
+    return ordered.findIndex((s) => location.hash.startsWith('#/@') && s.id === id);
+  };
+  const hashKit = () => location.hash.startsWith('#/kit/') ? kitItems.indexOf(decodeURIComponent(location.hash.slice(6))) : -1;
+  let index = Math.max(0, hashIndex());
+  if (hashKit() >= 0) { mode = 'kit'; kitIndex = hashKit(); }
+  if (location.hash === '#/lint') mode = 'lint';
+
+  document.body.insertAdjacentHTML('beforeend', `
+    <aside><div class="head"><h1>${esc(code)} mockup</h1>
+      <p>${ordered.length} states · ${used.length} components · ← → to browse · Flow outlines what leads elsewhere</p></div>
+      <nav></nav></aside>
+    <main><header>
+      <button data-act="prev">‹ Previous</button><button data-act="next">Next ›</button>
+      <span class="count"></span>
+      <div class="title"><b></b><span></span></div>
+      <span class="kind"></span>
+      <button data-act="kit" aria-pressed="false">Kit</button>
+      <button data-act="lint" aria-pressed="false" class="${problems.length ? 'bad' : ''}">Lint ${problems.length || '✓'}</button>
+      <button data-act="inspect" aria-pressed="false" title="Name the component under the pointer; click opens it in the Kit">Inspect</button>
+      <button data-act="flow" aria-pressed="false">Flow</button>
+      <button data-act="dark" aria-pressed="true">Dark</button><button data-act="light" aria-pressed="false">Light</button>
+    </header><iframe title="state"></iframe></main>`);
+  const nav = document.querySelector('nav'), frame = document.querySelector('iframe');
+  if (problems.length) console.warn('mockup lint:\n' + problems.join('\n'));
+
+  const statesNav = screens.map((sc) => `<h2>${esc(sc)}</h2>` + ordered.filter((x) => x.dataset.screen === sc).map((s) => `<div class="item">
+      <button class="state" data-i="${ordered.indexOf(s)}"><span class="id">${esc(s.id)}</span><span class="sum">${esc(s.dataset.summary)}</span></button>
+      <button class="copy" title="Copy state id" data-copy="${esc(s.id)}">⧉</button></div>`).join('')).join('');
+  const found = (k, id, sum) => `<div class="item"><button class="state" data-k="${k}"><span class="id">${id}</span><span class="sum">${esc(sum)}</span></button></div>`;
+  const kitNav = `<h2>Foundations</h2>${found(0, 'Tokens', KIT.tokensSource || '')}${rules.length ? found(1, 'Rules', `${rules.length} decided for this project`) : ''}<h2>Components</h2>` + used.map((t) => `<div class="item">
+      <button class="state" data-k="${kitItems.indexOf(t)}"><span class="id">${esc(nameOf(t))}${comps[t].source === 'new' ? ' <span class="newmark">new</span>' : ''}</span>
+      <span class="sum">${esc(comps[t].summary || sources(comps[t]))}</span></button></div>`).join('');
+  let navMode = '';
+
+  // A jump (a state or kit item picked, a data-goto, an Inspect click, Kit or Lint opened) adds a
+  // history entry, so Back returns; Previous, Next and the arrows replace it.
+  function render(push = false) {
+    const s = ordered[index], inKit = mode === 'kit', inState = mode === 'state';
+    const want = inKit ? 'kit' : 'states';
+    if (navMode !== want) { nav.innerHTML = inKit ? kitNav : statesNav; navMode = want; }
+    const hash = inKit ? '#/kit/' + encodeURIComponent(kitItems[kitIndex]) : mode === 'lint' ? '#/lint' : s ? '#/@' + encodeURIComponent(s.id) : '';
+    if (hash && hash !== location.hash) history[push ? 'pushState' : 'replaceState'](null, '', hash);
+    const cur = inKit ? kitIndex : inState ? index : -1, attr = inKit ? 'k' : 'i';
+    nav.querySelectorAll('.state').forEach((b) => b.setAttribute('aria-current', String(+b.dataset[attr] === cur)));
+    nav.querySelector(`[data-${attr}="${cur}"]`)?.scrollIntoView({ block: 'nearest' });
+    const item = kitItems[kitIndex], c = comps[item];
+    document.querySelector('.count').textContent = inKit ? `${kitIndex + 1} / ${kitItems.length}` : s ? `${index + 1} / ${ordered.length}` : '0 states';
+    document.querySelector('.title b').textContent = inState ? (s?.dataset.label || s?.id || '') : inKit ? (c ? nameOf(item) : item === 'rules' ? 'Rules' : 'Tokens') : 'Lint';
+    document.querySelector('.title span').textContent = inState && s
+      ? [s.dataset.screen, s.dataset.route, s.dataset.rules && 'rules: ' + s.dataset.rules].filter(Boolean).join(' · ')
+      : inKit ? (c ? `<${item}> · ${sources(c)} · used in ${usage[item].size} states` : `target ${KIT.target || '?'}`) : `${problems.length} to fix`;
+    const kind = document.querySelector('.kind');
+    kind.textContent = inState && s?.dataset.kind || ''; kind.className = 'kind ' + (inState && s?.dataset.kind || '');
+    const [pos, max] = inKit ? [kitIndex, kitItems.length] : [index, ordered.length];
+    document.querySelector('[data-act=prev]').disabled = mode === 'lint' || pos === 0;
+    document.querySelector('[data-act=next]').disabled = mode === 'lint' || pos >= max - 1;
+    for (const t of ['dark', 'light']) document.querySelector(`[data-act=${t}]`).setAttribute('aria-pressed', String(theme === t));
+    for (const m of ['kit', 'lint']) document.querySelector(`[data-act=${m}]`).setAttribute('aria-pressed', String(mode === m));
+    document.querySelector('[data-act=flow]').setAttribute('aria-pressed', String(flow));
+    document.querySelector('[data-act=inspect]').setAttribute('aria-pressed', String(inspect && mode === 'state'));
+    frame.srcdoc = inKit ? page(c ? componentPage(item) : item === 'rules' ? rulesPage() : tokensPage(), panelCss) : mode === 'lint' ? lintPanel() : page(s ? s.innerHTML : '', '', inspect);
+  }
+  const go = (i, push = true) => { mode = 'state'; index = Math.min(ordered.length - 1, Math.max(0, i)); render(push); };
+  const goKit = (i, push = true) => { mode = 'kit'; kitIndex = Math.min(kitItems.length - 1, Math.max(0, i)); render(push); };
+
+  nav.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-copy]');
+    if (c) return navigator.clipboard?.writeText(c.dataset.copy);
+    const b = e.target.closest('.state'); if (!b) return;
+    if (b.dataset.k !== undefined) goKit(+b.dataset.k); else go(+b.dataset.i);
+  });
+  const step = (d) => { if (mode === 'kit') goKit(kitIndex + d, false); else if (mode === 'state') go(index + d, false); };
+  document.querySelector('header').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-act]')?.dataset.act;
+    if (a === 'prev') step(-1); else if (a === 'next') step(1);
+    else if (a === 'kit' || a === 'lint') { mode = mode === a ? 'state' : a; render(true); }
+    else if (a === 'flow') { flow = !flow; render(); }
+    else if (a === 'inspect') { if (mode === 'state') inspect = !inspect; else { inspect = true; mode = 'state'; } render(true); }
+    else if (a === 'dark' || a === 'light') { theme = a; render(); }
+  });
+  const arrow = (key) => step(key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1);
+  addEventListener('keydown', (e) => { if (/^Arrow/.test(e.key)) { e.preventDefault(); arrow(e.key); } });
+  addEventListener('message', (e) => {
+    if (e.source !== frame.contentWindow || !e.data) return;
+    if (e.data.mockupKey) return arrow(e.data.mockupKey);
+    if (e.data.mockupKit) { const k = kitItems.indexOf(e.data.mockupKit); if (k >= 0) goKit(k); return; }
+    const id = e.data.mockupGoto; if (!id) return;
+    const i = ordered.findIndex((s) => s.id === id);
+    if (i < 0) console.warn('mockup: no state', id); else go(i);
+  });
+  const fromHash = () => {
+    const k = hashKit(); if (k >= 0) { if (mode !== 'kit' || k !== kitIndex) goKit(k, false); return; }
+    if (location.hash === '#/lint') { if (mode !== 'lint') { mode = 'lint'; render(); } return; }
+    const i = hashIndex(); if (i >= 0 && (i !== index || mode !== 'state')) go(i, false);
+  };
+  addEventListener('hashchange', fromHash);
+  addEventListener('popstate', fromHash);
+  render();
+})();
+</script>
+</body>
+</html>

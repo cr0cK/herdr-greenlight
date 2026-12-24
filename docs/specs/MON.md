@@ -61,18 +61,22 @@ be read on any machine that runs herdr, and on a phone, where
     quotas, then the detail of the selected pull request. (`WIDE-HOME`, `WIDE-DETAIL`)
 - **Header**, always in view: `Greenlight`, the age of the pull requests (`updated 2 min ago`), and
   **Refresh**, which reads `Refreshing…` while anything is being read. On the narrow detail, the header
-  holds **Back** and the pull request's `<repository> #<number>` instead.
+  holds **Back** and the pull request's `<repository> #<number>` instead. It is 3 rows: a blank one, the
+  text, and a line across the screen.
 - **The narrow home page**, under the header, scrolls as one: the quotas, then the pull requests. The
   quotas come first because they are a few lines, while the list can be long.
 - In the wide layout, each column scrolls as one page: the quotas go up with the detail, so nothing is
   ever out of reach on a short screen. Selecting another pull request puts the right column back at its top.
-- One blank row separates the header from what is under it.
+- One blank row separates the header from what is under it, and a message from what follows it.
+- In the wide layout, a vertical line separates the columns: `│`, or `┃` while the right one has the focus.
+  The detail there starts with a heading, `<repository> #<number>`.
 - A resize keeps the selection, the open detail, and the first row in view. Going from wide to
-  narrow shows the detail when it had the focus (§4), else the home page.
+  narrow shows the detail when it had the focus (§4) and there is one, else the home page.
 - Under 20 columns or 10 rows, the screen shows only `Too small`.
 - **Colors** come from the terminal's own 16, so the screen follows the desktop's theme and the
-  phone's. Only a label has a color of its own (§5). A color never says something alone: a sign or a
-  word says it too. With `NO_COLOR` set, there is no color.
+  phone's. The background is the terminal's own everywhere, since the 16 hold no tint of it, but under a
+  label, and under **Open on GitHub**, drawn in reverse. Only a label has a color of its own (§5). A
+  color never says something alone: a sign or a word says it too. With `NO_COLOR` set, there is none.
 - **Text from outside** (titles, labels, names, descriptions, messages of a command) has its control
   characters removed before it is drawn, so it can never drive the terminal. A line break in a
   one-line text is a space.
@@ -112,8 +116,8 @@ be read on any machine that runs herdr, and on a phone, where
 - The wide layout has a focus, on the list or on the detail, which these keys follow. `Enter`, `→` or a
   tap on the detail gives it to the detail; `Esc`, `←` or a tap on the list, to the list. The list has
   it at the start, with its first pull request selected.
-- The selected pull request has the selection's background, and `›` in the two blank cells that start
-  every row while the list has the focus. The narrow layout draws it only once a key has moved it.
+- Every pull request starts with two blank cells. The selected one has a bar there, on its first two rows:
+  `▌` while the list has the focus, `│` otherwise. The narrow layout draws it only once a key has moved it.
 - On the narrow home page, `↑` on the first pull request scrolls up to the quotas, one row at a time, and
   `↓` scrolls down until the selection is in view again. With no pull request, both scroll the page.
 - **The selection follows its pull request**, not its place, when a refresh moves it. When it leaves the
@@ -336,7 +340,7 @@ be read on any machine that runs herdr, and on a phone, where
   `config.json: <key> is not valid.`, for the first such key in the table's order; an unknown key is
   ignored. (`HOME-CONFIG`)
   - For `author`, `owners` or `exclude`, the list is not read, so it never shows more than was asked:
-    `Pull requests are not read until config.json is fixed.`
+    `Pull requests are not read. Fix config.json, then open Greenlight again.`
   - Any other key takes its default.
   - A search over GitHub's 256 characters makes `exclude` not valid, or `owners` when there is no
     `exclude`.
@@ -390,6 +394,7 @@ additions are in `MON.kit.js`. The data is fictional. Narrow states are 48x40, w
 | `HOME-CONFIG` | §9 `owners` not valid |
 | `DETAIL` | §6 failed and pending checks, labels, the button and the description |
 | `DETAIL-GREEN` | §6 all green, with a short title |
+| `DETAIL-UNAVAILABLE` | §5, §6 a draft whose checks could not be read |
 | `DETAIL-GONE` | §6 a pull request no longer in the list |
 | `WIDE-HOME` | §3 the wide layout, the focus on the list |
 | `WIDE-DETAIL` | §3, §4 the focus on the detail, its column scrolled past the quotas |
@@ -452,8 +457,8 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
 - **Scope**: §5, §6, §8 for the pull requests, §9's `author`, `owners` and `exclude` with the
   settings' errors, §10's first table, and all of §4 that P1 left: the selection, the focus, **Open on
   GitHub**, the host's browser and its failure. The components they need move from `MON.kit.js` to
-  `kit.js` with their `source`: the pull request, the label, the CI and its bar, the detail, the
-  Markdown texts, the message.
+  `kit.js` with their `source`: the pull request, the label, the CI and its bar, the detail, and
+  the Markdown texts.
 - **Temporary restrictions**: no quotas: the narrow home page starts with the list, and the wide right
   column holds the detail alone.
 - **Acceptance**:
@@ -461,10 +466,10 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     and their order, 31 results, partial data with an exit code of 1, each message of §10's first
     table, a timeout, an answer without the list, checks in error, a rerun not started yet after a
     success, a failure past the first 100 checks, another `gh` account at the next opening, `GH_TOKEN`
-    set, two commit statuses of different contexts, a control character in a title and in a
-    description, a link with another scheme, each Markdown form of §6, a detail that is gone, the kept
-    list shown before the answer, then dropped when `owners` changes, files readable by the user
-    alone, two writers at once.
+    set, two commit statuses of different contexts and two of the same one, a control character in a
+    title and in a description, a link with another scheme, each Markdown form of §6, a detail that is
+    gone, the kept list shown before the answer, then dropped when `owners` changes, files readable by
+    the user alone, two writers at once.
   - In a pseudo-terminal, by keys and by pointer: open a detail and come back, both layouts and a resize
     between them; a selection that moves, then leaves the list, with the detail open and closed; `o` and a
     click with a browser, without one, and without a display.
@@ -483,7 +488,9 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
 
 - **Scope**: §7, §8 for the quotas, §9's `threshold`, `hide_agents` and `agents`, §10's agents, the
   scrolling of the quotas with the list and the detail (§3, §4), and the gauge and the agent, moved from
-  `MON.kit.js` to `kit.js` with their `source`. `MON.kit.js` is then empty, and deleted.
+  `MON.kit.js` to `kit.js` with their `source`. `MON.kit.js` then holds only
+  `x-wide-char`, which no plan builds: it draws in a page what the engine does by itself. It moves
+  to `kit.js`, its `source` the engine's function that measures a width, and the file is deleted.
 - **Temporary restrictions**: none; it lifts `MON-P2`'s.
 - **Acceptance**:
   - Tests with stub commands, for each agent: each answer of §7, windows and slots, resets across zones,
