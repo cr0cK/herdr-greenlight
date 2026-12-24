@@ -34,4 +34,4 @@ delivery is recorded as stamps in its tracking issue.
 ## Specs
 
 - `MON` (2026-12-24): the monitor: the user's open pull requests with their CI, and the agents'
-  quotas, in one screen that fits a desktop and a phone.
+  quotas, in one screen that fits a desktop and a phone. Tracking issue #4.

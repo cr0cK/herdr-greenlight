@@ -3,6 +3,7 @@ code: MON
 status: draft
 version: v0.1
 created: 2026-12-24
+tracking: "#4"
 design-read: ab212b2
 ---
 
