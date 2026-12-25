@@ -2,6 +2,7 @@
 
 import json
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -476,6 +477,15 @@ def test_too_small_settings_change_nothing(isolated_env):
     app.on_stop()
 
 
+def test_too_small_home_opens_and_reads_nothing(isolated_env):
+    app = MonitorApp(env=isolated_env, config_result=ConfigResult(), initial_snapshot=sample_snapshot())
+    ctx = _RecordingCtx()
+    resize(app, ctx, 30, 8)
+    keys(app, ctx, "s", "r")
+    assert app.settings is None and not ctx.submitted
+    app.on_stop()
+
+
 @pytest.mark.parametrize(("nodes", "listed"), [("[null]", True), ("[null,{}]", False)])
 def test_search_with_only_refused_pull_requests_is_an_empty_list(isolated_env, nodes, listed):
     _write_exe(
@@ -501,13 +511,14 @@ def test_wheel_scrolls_wide_settings_from_the_empty_side(isolated_env):
 @pytest.mark.parametrize("cols", [48, 120])
 def test_loading_after_filter_change_has_no_old_age_and_keeps_the_warning(isolated_env, cols):
     app, ctx, _, _ = launch(isolated_env, {"order": ["avery"], "threshold": "bad"})
+    app._now_fn = lambda: app._fetched_at + 5
     resize(app, ctx, cols, 40)
     tap(app, ctx, "account:avery")
     keys(app, ctx, "esc")
     app._footer_message = "Footer line"
     rows = _render_app(app, cols, 40)[0].plain_rows()
     view = "\n".join(rows)
-    assert "Loading…" in view and " ago" not in rows[1]
+    assert "Loading…" in view and rows[1].split() == ["Greenlight", "Settings", "Refreshing…"]
     assert "config.json: threshold is not valid." in view and "Footer line" in view
     app.on_stop()
 
@@ -518,15 +529,21 @@ def test_back_after_a_resize_across_layouts_keeps_the_detail_read(isolated_env, 
     app, ctx, _, _ = launch(isolated_env, {})
     task(app, ctx, "repositories")
     keys(app, ctx, "esc")
-    resize(app, ctx, before, 20)
-    keys(app, ctx, "enter", "down")
-    read = app._shown_detail_pr()
-    app._detail_gone = gone
+    resize(app, ctx, before, 12)
+    keys(app, ctx, "enter", "down", "down", "down")
+    _render_app(app, before, 12)
+    read, place = app._shown_detail_pr(), app._detail_scroll.anchor.key
+    assert place and place.startswith("detail:")
     keys(app, ctx, "s")
     task(app, ctx, "settings")
-    resize(app, ctx, after, 20)
+    resize(app, ctx, after, 12)
+    if gone:
+        left = tuple(pr for pr in sample_snapshot().prs if pr != read)
+        app._apply_snapshot(replace(sample_snapshot(), prs=left), layout=app._last_layout)
     keys(app, ctx, "esc")
+    _render_app(app, after, 12)
     assert app._shown_detail_pr() == read and app._detail_gone == gone
+    assert app._detail_scroll.anchor.key == place
     assert app._is_reading_detail("wide" if after == 120 else "narrow")
     assert (app._wide_focus if after == 120 else app._narrow_page) == "detail"
     app.on_stop()
