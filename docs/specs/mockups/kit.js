@@ -275,7 +275,7 @@
       'x-pull-request': {
         summary: 'Three-row list target with badges and labels',
         source: 'bin/greenlight/ui/components.py#PullRequestItem',
-        note: 'Row 0: the status sign, the number, the title cut before the CI badge at the right edge. Row 1: the repository, Ready or Draft, the counts that are not zero, the labels and +N, and the age at the right edge. A line too short drops the labels, then the counts from the last but the one that names a failed or pending status, then cuts the repository. Its badges are Badge in components.py. Selection bar appears on both text rows.',
+        note: 'Row 0: the status sign, the number, the title cut before the CI badge at the right edge. Row 1: the repository, Ready or Draft, the counts that are not zero, the labels and +N, and the age at the right edge. A line too short drops the labels, then the counts from the last but the one that names a failed or pending status, then cuts the repository, then drops Ready or Draft. Its badges are Badge in components.py. Selection bar appears on both text rows.',
         attrs: { status, selection: ['off', 'active', 'inactive'], draft: ['no', 'yes'] },
         props: ['number', 'repo', 'count', 'failed', 'pending', 'skipped', 'cancelled', 'age'],
         html: '<div><b class="gutter"></b><b class="sign"></b><b class="badge number">#{{number}}</b> <slot name="title"></slot><b class="badge ci"><em>CI {{count}}</em></b></div>' +

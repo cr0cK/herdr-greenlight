@@ -7,7 +7,7 @@ import time
 
 import pytest
 from greenlight.events import KeyEvent, MouseEvent
-from greenlight.ui import Grid, Heading, PullRequestItem, ScrollState, Viewport
+from greenlight.ui import Grid, Heading, Label, PullRequestItem, ScrollState, Viewport
 from greenlight.ui.tokens import Style
 from screen_dump import _make_ctx, build_state_app, render_state
 from test_kit_rules import (
@@ -997,6 +997,18 @@ def test_pull_request_line_keeps_the_count_that_names_its_status():
     assert second_line(48, "pending", pending=18, skipped=33) == second_line(48, "pending", pending=18)
     assert "▐18 pending▌" in second_line(36, "pending", pending=18)
     assert "skipped" not in second_line(36, "passed", skipped=33)
+
+    # An old pull request's long age leaves no room for the state beside the count.
+    grid = Grid(36, 3)
+    PullRequestItem("failed", 9, "Title", "reed", "1/2", "Dec 24, 2025", failed=1).draw(grid, 0, 0, 36)
+    assert grid.plain_rows()[1] == "    reed ▐1 failed▌   Dec 24, 2025  "
+
+
+def test_label_is_drawn_in_reverse_without_color():
+    for swatch in ("ffd0c9", None):
+        grid = Grid(10, 1)
+        assert Label("fix", swatch).draw_inline(grid, 0, 0, 10) == 5
+        assert re.search(r"\x1b\[0;(2;)?7mfix", grid.render_diff(None, no_color=True).decode("utf-8"))
 
 
 def test_scroll_state_keeps_pr_identity_across_add_remove_reorder():

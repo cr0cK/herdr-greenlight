@@ -84,7 +84,7 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
     the version;
   - on a quota's line, the word `resets`, then cells of the bar, down to 5, then the word `in`;
   - on a pull request's second line, at any width, the labels, then the counts, from the last, but the one
-    that names a failed or pending status, then the end of the repository's name.
+    that names a failed or pending status, then the end of the repository's name, then `Draft` or `Ready`.
 - What is not in the header nor in the list goes on to the lines below, at any width, whole pieces at a
   time: the labels of a detail, its state, author and age, its additions and deletions after the branches,
   the counts of the CI, and the words of a message. Only a piece longer than a line is cut (below).

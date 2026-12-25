@@ -648,8 +648,8 @@ class PullRequestItem:
         if avail <= 0:
             return
 
-        # MON §3: a line too short drops the labels, then the counts from the last, then cuts the repository.
-        # The count that names a failed or pending status stays: the sign alone only has its color.
+        # MON §3: a line too short drops the labels, then the counts from the last, then cuts the repository,
+        # then drops the state. The count that names a failed or pending status stays: its sign only has a color.
         clean_repo = sanitize(self.repo)
         badges = [Badge("Draft", "neutral") if self.draft else Badge("Ready", "ready"), *self._count_badges()]
         all_badges = len(badges)
@@ -657,6 +657,8 @@ class PullRequestItem:
         repo_w = display_width(clean_repo)
         while len(badges) > kept and repo_w + _badges_width(badges) > avail:
             badges.pop()
+        if len(badges) > 1 and _badges_width(badges) > avail:
+            del badges[0]
         repo_budget = avail - _badges_width(badges)
         cursor = start_col
         if repo_budget > 0:
