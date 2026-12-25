@@ -17,7 +17,7 @@ SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
 
 def test_pty_restore_after_q(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    out = pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    out = pty.wait_for(lambda b: b"gh was not found." in b)
     assert ENTER_SCREEN in out
     assert b"Greenlight" in out
     assert b"Refresh" in out
@@ -32,7 +32,7 @@ def test_pty_restore_after_q(spawn_pty):
 
 def test_pty_restore_after_ctrl_c(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
     assert pty.is_raw()
 
     pty.send(b"\x03")
@@ -43,7 +43,7 @@ def test_pty_restore_after_ctrl_c(spawn_pty):
 
 def test_pty_restore_after_sigterm(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
     assert pty.is_raw()
 
     pty.send_signal(signal.SIGTERM)
@@ -54,7 +54,7 @@ def test_pty_restore_after_sigterm(spawn_pty):
 
 def test_pty_restore_after_sighup(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
     assert pty.is_raw()
 
     pty.send_signal(signal.SIGHUP)
@@ -65,7 +65,7 @@ def test_pty_restore_after_sighup(spawn_pty):
 
 def test_pty_restore_after_master_close(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
     assert pty.is_raw()
 
     pty.close_master()
@@ -275,7 +275,7 @@ def test_pty_monitor_app_resize_keeps_anchor_and_clamps_offset(spawn_pty):
 
 def test_pty_lone_esc_closes_plugin(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
 
     pty.send(b"\x1b")
     assert pty.wait_exit() == 0
@@ -324,18 +324,18 @@ def test_pty_press_released_elsewhere_does_nothing(spawn_pty):
 
 def test_pty_resize_across_100_columns(spawn_pty):
     pty = spawn_pty(cols=48, rows=20)
-    narrow = pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    narrow = pty.wait_for(lambda b: b"gh was not found." in b and b"Install GitHub CLI" in b)
     assert "│".encode() not in narrow
 
     pty.clear_buffer()
     pty.resize(120, 20)
     # Wait for the divider of all 16 body rows, so none is left to read after the next resize.
     wide = pty.wait_for(lambda b: b.count("│".encode()) == 16)
-    assert b"Nothing to show yet." in wide
+    assert b"gh was not found." in wide
 
     pty.clear_buffer()
     pty.resize(48, 20)
-    back = pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    back = pty.wait_for(lambda b: b"gh was not found." in b)
     assert "│".encode() not in back
 
     pty.send(b"q")
@@ -355,7 +355,7 @@ def test_pty_too_small_and_36_columns(spawn_pty):
 
     pty.clear_buffer()
     pty.resize(36, 10)
-    min_ok = pty.wait_for(lambda b: b"Greenlight" in b and b"Refresh" in b and b"Nothing to show yet." in b)
+    min_ok = pty.wait_for(lambda b: b"Greenlight" in b and b"Refresh" in b and b"gh was not found." in b)
     assert b"Too small" not in min_ok
 
     pty.send(b"q")
@@ -365,7 +365,7 @@ def test_pty_too_small_and_36_columns(spawn_pty):
 
 def test_pty_no_color(spawn_pty):
     pty = spawn_pty(cols=48, rows=20, extra_env={"NO_COLOR": "1"})
-    out = pty.wait_for(lambda b: b"Nothing to show yet." in b).decode("utf-8", errors="replace")
+    out = pty.wait_for(lambda b: b"gh was not found." in b).decode("utf-8", errors="replace")
     sgr_codes: set[int] = set()
     for match in SGR_RE.finditer(out):
         for part in match.group(1).split(";"):
@@ -417,11 +417,11 @@ def test_pty_wide_char_cut_at_edge_and_escape_in_text_as_plain(spawn_pty):
 
 def test_pty_no_byte_written_when_nothing_changed(spawn_pty):
     pty = spawn_pty(cols=48, rows=20)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b and b"Install GitHub CLI" in b)
     pty.clear_buffer()
 
-    # Pressing 'r' is a no-op in P1, so the cell diff is empty and zero bytes are written.
-    pty.send(b"r")
+    # Left arrow on the home list changes nothing, so the cell diff is empty and zero bytes are written.
+    pty.send(b"\x1b[D")
     assert pty.collect_for(0.15) == b""
 
     pty.send(b"q")

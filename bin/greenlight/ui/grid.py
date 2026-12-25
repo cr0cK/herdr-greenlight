@@ -44,11 +44,12 @@ class HitTarget:
 
 @dataclass(frozen=True)
 class ScrollAnchor:
-    """First visible child, the row inside it, and the rows it took then."""
+    """First visible child, the row inside it, the rows it took then, and optional identity key."""
 
     child: int = 0
     row: int = 0
     rows: int = 1
+    key: str | None = None
 
 
 @dataclass(frozen=True)

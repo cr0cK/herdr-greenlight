@@ -1,0 +1,306 @@
+"""Pseudo-terminal interaction tests for MON-P2 (keys, pointer, layouts, selection, browser)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from conftest import GL_SCRIPT
+
+
+def _write_exe(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _make_pr_node(owner: str, repo: str, number: int, title: str, updated_at: str, body: str = "") -> dict:
+    return {
+        "__typename": "PullRequest",
+        "number": number,
+        "title": title,
+        "url": f"https://github.com/{owner}/{repo}/pull/{number}",
+        "isDraft": False,
+        "updatedAt": updated_at,
+        "body": body or f"Description for #{number}.",
+        "headRefName": f"feat/pr-{number}",
+        "baseRefName": "main",
+        "additions": 10,
+        "deletions": 2,
+        "author": {"login": "avery"},
+        "repository": {"name": repo, "nameWithOwner": f"{owner}/{repo}", "owner": {"login": owner}},
+        "labels": {"totalCount": 1, "nodes": [{"name": "ui", "color": "50389b"}]},
+        "commits": {
+            "nodes": [
+                {
+                    "commit": {
+                        "statusCheckRollup": {
+                            "contexts": {
+                                "totalCount": 1,
+                                "nodes": [
+                                    {
+                                        "__typename": "CheckRun",
+                                        "name": "pytest",
+                                        "status": "COMPLETED",
+                                        "conclusion": "SUCCESS",
+                                        "startedAt": updated_at,
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+    }
+
+
+def _install_gh_sequence(bin_dir: Path, state_file: Path, responses: list[dict], *, user: str = "avery") -> None:
+    counter = state_file.parent / "gh-call-count.txt"
+    responses_file = state_file.parent / "gh-responses.json"
+    responses_file.write_text(json.dumps(responses), encoding="utf-8")
+    counter.write_text("0", encoding="utf-8")
+    _write_exe(
+        bin_dir / "gh",
+        f"""
+import json, sys
+from pathlib import Path
+if sys.argv[1:3] == ["config", "get"]:
+    print({user!r})
+    sys.exit(0)
+counter = Path({str(counter)!r})
+idx = int(counter.read_text(encoding="utf-8").strip())
+data = json.loads(Path({str(responses_file)!r}).read_text(encoding="utf-8"))
+payload = data[min(idx, len(data) - 1)]
+counter.write_text(str(idx + 1), encoding="utf-8")
+print(json.dumps(payload))
+""",
+    )
+
+
+def test_pty_open_detail_and_back_keys_and_pointer(spawn_pty, tmp_path: Path):
+    bin_dir = tmp_path / "bin"
+    payload = {
+        "data": {
+            "viewer": {"login": "avery"},
+            "search": {
+                "issueCount": 2,
+                "nodes": [
+                    _make_pr_node("avery", "reed", 101, "Alpha change", "2026-12-24T11:58:00Z", "Alpha body text."),
+                    _make_pr_node("avery", "reed", 102, "Beta change", "2026-12-24T11:50:00Z", "Beta body text."),
+                ],
+            },
+        }
+    }
+    _install_gh_sequence(bin_dir, tmp_path / "s", [payload])
+
+    pty = spawn_pty([sys.executable, str(GL_SCRIPT), "monitor"], cols=48, rows=30, extra_env={"PATH": str(bin_dir)})
+    # Wait for full frame including the second PR and settled Refresh header.
+    pty.wait_for(lambda b: b"#101" in b and b"#102" in b and b"Beta" in b and b"Refresh" in b and b"just now" in b)
+
+    # Move selection down to #102 and open detail with Enter.
+    pty.clear_buffer()
+    pty.send(b"\x1b[B")
+    pty.wait_for(lambda b: "▌".encode() in b)
+
+    pty.clear_buffer()
+    pty.send(b"\r")
+    pty.wait_for(lambda b: b"Back" in b and b"reed #102" in b and b"Beta" in b and b"body" in b)
+
+    # Return to home via Left arrow.
+    pty.clear_buffer()
+    pty.send(b"\x1b[D")
+    pty.wait_for(lambda b: b"Greenlight" in b and b"#101" in b and b"#102" in b)
+
+    # Open #101 via pointer tap (press + release on 1-based row 6, col 10).
+    pty.clear_buffer()
+    pty.send(b"\x1b[<0;10;6M\x1b[<0;10;6m")
+    pty.wait_for(lambda b: b"Back" in b and b"reed #101" in b and b"Alpha" in b and b"body" in b)
+
+    # Return via pointer tap on Back button (1-based col 4, row 2).
+    pty.clear_buffer()
+    pty.send(b"\x1b[<0;4;2M\x1b[<0;4;2m")
+    pty.wait_for(lambda b: b"Greenlight" in b and b"#102" in b)
+
+    pty.send(b"q")
+    assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
+
+
+def test_pty_both_layouts_and_resize_between_them(spawn_pty, tmp_path: Path):
+    bin_dir = tmp_path / "bin"
+    payload = {
+        "data": {
+            "viewer": {"login": "avery"},
+            "search": {
+                "issueCount": 2,
+                "nodes": [
+                    _make_pr_node("avery", "reed", 201, "First wide PR", "2026-12-24T11:58:00Z", "Wide body 201."),
+                    _make_pr_node("avery", "reed", 202, "Second wide PR", "2026-12-24T11:50:00Z", "Wide body 202."),
+                ],
+            },
+        }
+    }
+    _install_gh_sequence(bin_dir, tmp_path / "s", [payload])
+
+    pty = spawn_pty([sys.executable, str(GL_SCRIPT), "monitor"], cols=120, rows=24, extra_env={"PATH": str(bin_dir)})
+    # Wait for full wide frame (left list, divider, and right detail body).
+    pty.wait_for(lambda b: b"#201" in b and b"201." in b and "│".encode() in b)
+
+    # Tap on right detail column (1-based col 80, row 8) to focus detail -> divider turns `┃`.
+    pty.clear_buffer()
+    pty.send(b"\x1b[<0;80;8M\x1b[<0;80;8m")
+    pty.wait_for(lambda b: b.count("┃".encode()) == 20)
+
+    # Resize wide -> narrow while detail has focus -> shows narrow detail page for #201!
+    pty.clear_buffer()
+    pty.resize(48, 24)
+    narrow_detail = pty.wait_for(lambda b: b"Back" in b and b"reed #201" in b and b"201." in b)
+    assert "┃".encode() not in narrow_detail
+
+    # Resize narrow (detail open) -> wide -> detail keeps focus (`┃`).
+    pty.clear_buffer()
+    pty.resize(120, 24)
+    pty.wait_for(lambda b: b.count("┃".encode()) == 20 and b"201." in b and b.endswith(b"\x1b[0m"))
+
+    # Press Esc in wide detail -> focus returns to list (`│`), plugin stays open.
+    pty.clear_buffer()
+    pty.send(b"\x1b")
+    pty.wait_for(lambda b: "▌".encode() in b and b.count("│".encode()) >= 20 and b.endswith(b"\x1b[0m"))
+    assert pty.proc.poll() is None
+
+    # Resize wide (list focused) -> narrow -> shows narrow home page (not detail).
+    pty.clear_buffer()
+    pty.resize(48, 24)
+    narrow_home = pty.wait_for(
+        lambda b: b"Greenlight" in b and b"#201" in b and b"#202" in b and b.endswith(b"\x1b[0m")
+    )
+    assert b"Wide body 201." not in narrow_home
+
+    pty.send(b"q")
+    assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
+
+
+def test_pty_selection_moves_and_leaves_with_detail_open_and_closed(spawn_pty, tmp_path: Path):
+    bin_dir = tmp_path / "bin"
+    pr_a = _make_pr_node("avery", "reed", 301, "Item Alpha", "2026-12-24T11:58:00Z", "Body Alpha.")
+    pr_b = _make_pr_node("avery", "reed", 302, "Item Beta", "2026-12-24T11:55:00Z", "Body Beta.")
+    pr_c = _make_pr_node("avery", "reed", 303, "Item Gamma", "2026-12-24T11:50:00Z", "Body Gamma.")
+    # Refresh 1: [A, B, C]
+    r1 = {"data": {"viewer": {"login": "avery"}, "search": {"issueCount": 3, "nodes": [pr_a, pr_b, pr_c]}}}
+    # Refresh 2: C becomes newest -> [C, A, B]; selection on B follows B to index 2!
+    pr_c_new = _make_pr_node("avery", "reed", 303, "Item Gamma", "2026-12-24T11:59:00Z", "Body Gamma.")
+    r2 = {"data": {"viewer": {"login": "avery"}, "search": {"issueCount": 3, "nodes": [pr_c_new, pr_a, pr_b]}}}
+    # Refresh 3: B leaves the list -> [C, A]; when detail has focus, B stays shown under gone warning!
+    r3 = {"data": {"viewer": {"login": "avery"}, "search": {"issueCount": 2, "nodes": [pr_c_new, pr_a]}}}
+    # Refresh 4: A also leaves the list -> [C]; with list focused on A, replacement C shows immediately!
+    r4 = {"data": {"viewer": {"login": "avery"}, "search": {"issueCount": 1, "nodes": [pr_c_new]}}}
+    _install_gh_sequence(bin_dir, tmp_path / "s", [r1, r2, r3, r4])
+
+    pty = spawn_pty([sys.executable, str(GL_SCRIPT), "monitor"], cols=120, rows=24, extra_env={"PATH": str(bin_dir)})
+    pty.wait_for(lambda b: b"#303" in b and b"Alpha." in b)
+
+    # Select B (#302) with Down arrow.
+    pty.clear_buffer()
+    pty.send(b"\x1b[B")
+    pty.wait_for(lambda b: b"302" in b and b"Beta." in b)
+
+    # Refresh 2 reorders C to top: selection follows B to rows 12-13, while right pane keeps Body Beta!
+    pty.clear_buffer()
+    pty.send(b"r")
+    pty.wait_for(lambda b: b"Gamm" in b and b"Beta" in b and b"\x1b[13;1H\x1b[0;36m" + "▌".encode() in b)
+    # Focus detail on B, then trigger Refresh 3 where B leaves the list.
+    pty.clear_buffer()
+    pty.send(b"\r")
+    pty.wait_for(lambda b: b.count("┃".encode()) == 20)
+
+    pty.clear_buffer()
+    pty.send(b"r")
+    pty.wait_for(lambda b: b"longer" in b and b"filtered" in b)
+    # Still showing B's detail while focused on detail; press Esc to return to list -> switches to replacement A!
+    pty.clear_buffer()
+    pty.send(b"\x1b")
+    pty.wait_for(lambda b: b"301" in b and b"Alpha." in b)
+
+    # Now list is focused on A (detail closed/unfocused). Refresh 4 removes A -> switches at once to C!
+    pty.clear_buffer()
+    pty.send(b"r")
+    pty.wait_for(lambda b: b"https://github.com/avery/reed/pull/303" in b and b"Gamm" in b and b.endswith(b"\x1b[0m"))
+
+    pty.send(b"q")
+    assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
+
+
+def test_pty_open_browser_present_missing_and_no_display(spawn_pty, tmp_path: Path):
+    payload = {
+        "data": {
+            "viewer": {"login": "avery"},
+            "search": {
+                "issueCount": 1,
+                "nodes": [_make_pr_node("avery", "reed", 401, "Browser test PR", "2026-12-24T11:58:00Z")],
+            },
+        }
+    }
+
+    # 1. With working browser stub and DISPLAY: `o` and clicking Open on GitHub both launch the URL.
+    bin_ok = tmp_path / "bin-ok"
+    opened_log = tmp_path / "opened.log"
+    _install_gh_sequence(bin_ok, tmp_path / "s1", [payload])
+    _write_exe(
+        bin_ok / "xdg-open",
+        f"import sys\nopen({str(opened_log)!r}, 'a').write(sys.argv[1] + '\\n')\nsys.exit(0)\n",
+    )
+    pty1 = spawn_pty(
+        [sys.executable, str(GL_SCRIPT), "monitor"],
+        cols=120,
+        rows=24,
+        extra_env={"PATH": str(bin_ok), "DISPLAY": ":0"},
+    )
+    pty1.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
+    pty1.send(b"o")
+    # Also click Open on GitHub button in right column (row 15 in 1-based -> let's find button via narrow or wide).
+    # In wide mode with 1 label & 1 green check: row 4 heading, 5 title, 6-8 meta, 9 blank, 10 status, 11 bar,
+    # 12 counts, 13 blank, 14-16 button (0-based) => 1-based row 16, col 70!
+    pty1.send(b"\x1b[<0;70;16M\x1b[<0;70;16m")
+    # Wait for both launches to be logged without fixed sleep.
+    pty1.wait_for(lambda _b: opened_log.is_file() and len(opened_log.read_text(encoding="utf-8").splitlines()) >= 2)
+    assert opened_log.read_text(encoding="utf-8").splitlines() == [
+        "https://github.com/avery/reed/pull/401",
+        "https://github.com/avery/reed/pull/401",
+    ]
+    pty1.send(b"q")
+    assert pty1.wait_exit() == 0
+
+    # 2. Without browser binary (DISPLAY set, no xdg-open): `o` shows footer message.
+    bin_no_browser = tmp_path / "bin-no-browser"
+    _install_gh_sequence(bin_no_browser, tmp_path / "s2", [payload])
+    pty2 = spawn_pty(
+        [sys.executable, str(GL_SCRIPT), "monitor"],
+        cols=120,
+        rows=24,
+        extra_env={"PATH": str(bin_no_browser), "DISPLAY": ":0"},
+    )
+    pty2.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
+    pty2.clear_buffer()
+    pty2.send(b"o")
+    pty2.wait_for(lambda b: b"No browser on this host. Ctrl+click the button." in b)
+    pty2.send(b"q")
+    assert pty2.wait_exit() == 0
+
+    # 3. With browser binary present but NO display on Linux: click shows footer message.
+    pty3 = spawn_pty(
+        [sys.executable, str(GL_SCRIPT), "monitor"],
+        cols=120,
+        rows=24,
+        extra_env={"PATH": str(bin_ok), "DISPLAY": "", "WAYLAND_DISPLAY": ""},
+    )
+    pty3.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
+    pty3.clear_buffer()
+    pty3.send(b"\x1b[<0;70;16M\x1b[<0;70;16m")
+    pty3.wait_for(lambda b: b"No browser on this host. Ctrl+click the button." in b)
+    pty3.send(b"q")
+    assert pty3.wait_exit() == 0

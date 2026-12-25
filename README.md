@@ -29,6 +29,24 @@ description = "Greenlight: pull requests and agent quotas"
 
 Press `prefix+alt+g` to open the full-screen popup. Press `q`, `Esc`, or `Ctrl+C` to close it.
 
+## Configuration
+
+Settings live in an optional `config.json` inside `herdr plugin config-dir cr0ck.greenlight`. Without
+it, defaults apply.
+
+```json
+{
+  "author": "@me",
+  "order": ["my-org", "my-account"],
+  "exclude": ["archived-org", "my-org/noisy-repo"]
+}
+```
+
+- `author` (default `"@me"`): GitHub login whose open pull requests are listed.
+- `order` (default `[]`): accounts and organizations to show first, in that order.
+- `exclude` (default `[]`): up to 100 entries to leave out of the search, each an `owner` or
+  `owner/name`.
+
 ## Phone
 
 [herdr-anywhere](https://github.com/cr0cK/herdr-anywhere) opens the `monitor` pane directly in a tab.
