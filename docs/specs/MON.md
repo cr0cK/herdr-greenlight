@@ -20,17 +20,18 @@ be read on any machine that runs herdr, and on a phone, where
 
 - In scope: the plugin and how it opens (§2), the screen and its two layouts (§3), touch, mouse and
   keys (§4), the pull requests (§5), a pull request's detail (§6), the quotas (§7), refreshes and
-  what is kept (§8), the settings file (§9), and failures (§10).
+  what is kept (§8), the settings and their page (§9), and failures (§10).
 - The rules on statuses, windows, pace and the agents' commands are Greenlight's (`PRM`, `QOP`,
   `QTA`, `CAG`). They are restated here in full: nothing needs to be read there.
 - Out of scope:
   - Greenlight's routines: they are one machine's timers;
   - notifications: the plugin runs only while its screen is open;
-  - quick open, and a screen to edit the settings;
+  - quick open;
   - writing to GitHub: merge, rerun, review;
   - GitHub Enterprise hosts;
-  - from Greenlight's own filters: every author at once, an owner reduced to some repositories, and the
-    warning on an owner GitHub no longer finds;
+  - from Greenlight's own filters: every author at once, and the warning on an owner GitHub no longer
+    finds. Its list of watched owners becomes the reverse, a list of what to leave out (§9), so a new
+    organization shows without a visit to the settings;
   - Windows: the screen needs a Unix terminal (`termios`);
   - publishing PR or quota values as herdr metadata tokens, which herdr-anywhere's
     `docs/architecture.md` §6 once planned: its `PLG` shows this screen instead.
@@ -59,10 +60,12 @@ be read on any machine that runs herdr, and on a phone, where
     detail. (`HOME`, `DETAIL`)
   - **Wide**, from 100 columns, in two equal columns: the pull requests on the left; on the right, the
     quotas, then the detail of the selected pull request. (`WIDE-HOME`, `WIDE-DETAIL`)
-- **Header**, always in view: `Greenlight`, the age of the pull requests (`updated 2 min ago`), and
-  **Refresh**, which reads `Refreshing…` while anything is being read. On the narrow detail, the header
-  holds **Back** and the pull request's `<repository> #<number>` instead. It is 3 rows: a blank one, the
-  text, and a line across the screen.
+- **Header**, always in view: `Greenlight`, the plugin's version, dim (`v0.1.0`), the age of the pull
+  requests (`updated 2 min ago`), **Settings** (§9), and **Refresh**, which reads `Refreshing…` while
+  anything is being read. The version is the one of `herdr-plugin.toml`. On the narrow detail, the
+  header holds **Back** and the pull request's `<repository> #<number>` instead; on the settings page, in
+  both layouts, **Back** and `Settings`. It is 3 rows: a blank one, the text, and a line across the
+  screen. On the narrow home page, the name and the version take the blank one, and the age is under them.
 - **The narrow home page**, under the header, scrolls as one: the quotas, then the pull requests. The
   quotas come first because they are a few lines, while the list can be long.
 - In the wide layout, each column scrolls as one page: the quotas go up with the detail, so nothing is
@@ -111,6 +114,7 @@ be read on any machine that runs herdr, and on a phone, where
   | `Esc`, `←` | `Esc` closes the plugin | back to the list |
   | `o` | open the selected one in the host's browser | open it in the host's browser |
   | `r` | refresh | refresh |
+  | `s` | open the settings | open the settings |
   | `q`, `Ctrl+C` | close the plugin | close the plugin |
 
 - The wide layout has a focus, on the list or on the detail, which these keys follow. `Enter`, `→` or a
@@ -139,7 +143,8 @@ be read on any machine that runs herdr, and on a phone, where
   not archived: the 30 most recently updated. When GitHub has more, the list ends with
   `Showing the 30 most recently updated of <n>.`
 - They are grouped by owner, under `<owner> · <n>`. The user's own account comes first, then the
-  others by name; with `owners` set (§9), its order rules. A group is sorted by last update.
+  others by name; the accounts of `order` (§9) come before them all, as it says. A group is sorted by last
+  update.
 - A pull request takes 3 rows, the third blank:
   - the status sign, `#<number>` and the title;
   - the repository without its owner, `Draft` when it is one, `CI <passed>/<total>` in the status
@@ -187,7 +192,9 @@ be read on any machine that runs herdr, and on a phone, where
     that are not zero. Under it, the names of the failed checks, 5 at most, then `+<n> more`,
     counted from the totals; then those of the pending ones, the same way. When the
     checks are unavailable, their status stands alone, with no bar and no count;
-  - **Open on GitHub**, a button as wide as the page in the narrow layout;
+  - **Open on GitHub**, a button of the same size in both layouts, 24 columns wide at the left of the text.
+    It is a target and a link over 3 rows, and looks 2 tall: `▄` fills half of the first row, and `▀` half of
+    the last;
   - the description.
 - The button comes before the description, so a phone shows it without scrolling when the title and
   the failed checks are short.
@@ -305,7 +312,7 @@ be read on any machine that runs herdr, and on a phone, where
   are readable by the user alone, since they hold text of private repositories, and are replaced
   whole, so two screens open at once never leave half a file. A file that cannot be read counts as
   absent; one that cannot be written changes nothing on the screen.
-- The list kept is shown only when it was read with the same `author`, `owners` and `exclude` (§9), and
+- The list kept is shown only when it was read with the same `author` and `exclude` (§9), and
   for the same GitHub account: the request asks GitHub for its login, and the opening compares it with
   the active one of `gh config get user --host github.com`, which reads no network. No answer, or
   another login, and the list waits for the first read. So it does when `GH_TOKEN` or `GITHUB_TOKEN` is
@@ -315,17 +322,19 @@ be read on any machine that runs herdr, and on a phone, where
 
 ## 9. Settings
 
-- An optional `config.json` in the plugin's config directory (`herdr plugin config-dir
-  cr0ck.greenlight`), read at opening. Without it, every default applies: no setup is needed.
+- Without any setting, every default applies: no setup is needed. The **settings page** changes what is
+  changed most; the file holds everything.
+- The file is an optional `config.json` in the plugin's config directory (`herdr plugin config-dir
+  cr0ck.greenlight`), read at opening:
 
-  | Key | Default | Meaning |
-  |---|---|---|
-  | `author` | `"@me"` | a GitHub login, whose pull requests are listed |
-  | `owners` | `[]` | the only accounts and organizations to list, in this order; empty: all |
-  | `exclude` | `[]` | repositories to leave out, as `owner/name` |
-  | `threshold` | `80` | the share, 50 to 100, from which a bar turns yellow |
-  | `hide_agents` | `[]` | built-in agents not to read: `claude`, `codex`, `agy` |
-  | `agents` | `[]` | up to 5 more commands, each `{"command": …, "type": …}` |
+  | Key | Default | Meaning | On the page |
+  |---|---|---|---|
+  | `author` | `"@me"` | a GitHub login, whose pull requests are listed | no |
+  | `order` | `[]` | the accounts and organizations to show first, in this order | yes |
+  | `exclude` | `[]` | up to 100 to leave out: a repository as `owner/name`, or a whole `owner` | yes |
+  | `threshold` | `80` | the share, 50 to 100, from which a bar turns yellow | yes |
+  | `hide_agents` | `[]` | built-in agents not to read: `claude`, `codex`, `agy` | yes |
+  | `agents` | `[]` | up to 5 more commands, each `{"command": …, "type": …}` | no |
 
 - An added command is a name (letters, digits, `.`, `_`, `+`, `-`), or a path starting with `/` or `~/`
   and without `:`; its `type` is `claude`, `codex` or `agy`, the agent it runs,
@@ -334,18 +343,51 @@ be read on any machine that runs herdr, and on a phone, where
 - `agents` is not valid when two entries have the same command, or the same name in any case, or when a
   name is `Claude`, `Codex` or `Antigravity` in any case. An entry whose file, links followed, is the one
   the built-in agent of its type runs is not read twice: it is left out.
-- `owners` and `exclude` go in the search itself, so the 30 are always the right 30. Names compare in any
-  case. A repository of `exclude` outside `owners` changes nothing.
+- `exclude` goes in the search itself, so the 30 are always the right 30. Names compare in any case. One
+  that GitHub no longer knows changes nothing.
 - **A key that is not valid** (a wrong type or range, a malformed name) shows one line under the header,
   `config.json: <key> is not valid.`, for the first such key in the table's order; an unknown key is
   ignored. (`HOME-CONFIG`)
-  - For `author`, `owners` or `exclude`, the list is not read, so it never shows more than was asked:
+  - For `author` or `exclude`, the list is not read, so it never shows more than was asked:
     `Pull requests are not read. Fix config.json, then open Greenlight again.`
   - Any other key takes its default.
-  - A search over GitHub's 256 characters makes `exclude` not valid, or `owners` when there is no
-    `exclude`.
   - A file that is not JSON, or cannot be read, reads `config.json is not valid JSON.` or `config.json
     could not be read.`, and the list is not read.
+
+### The settings page
+
+- **Settings** or `s` opens it, over both columns in the wide layout. **Back**, `Esc` or `←` returns to
+  what was shown, at the same place. It scrolls as one page, at most 60 columns wide, and keeps what it shows on a
+  resize.
+  (`SETTINGS`, `WIDE-SETTINGS`)
+- It has two sections, each control on a row of 3, its text on the middle one:
+  - **Agents**: a box for each built-in agent found on the host, `[x]` when it is read, then
+    `Yellow from <n> %` with **−** and **+**, by 5, to the next multiple of 5, from 50 to 100. An agent not
+    found is not there. With none, `No agent found on this host.` takes the place of the boxes.
+  - **Accounts and repositories**: a box for each account, `[x]` when it is not left out, with **↑** and
+    **↓** that move it, and under it a box for each of its repositories. An account left out hides its
+    repositories, and keeps what they were. The first account has no **↑**, the last no **↓**.
+- The accounts and repositories are those of the open pull requests of `author`, `exclude` put aside, the
+  100 most recently updated, read each time the page opens; and those that `order` and `exclude` name.
+  Accounts come in the order of §5, repositories by name. While they are read, the ones known already
+  show, with `Loading…` under them. When it fails, §10's message is there instead. With none at all, the
+  section reads `No open pull request.`
+- **Each change applies and is saved at once**: there is nothing to confirm. Only its key is written, on
+  the file as it is at that moment, so another change made meanwhile stays, and so does a key the plugin
+  does not know. The file is replaced whole, at the end of its links when it is one.
+  - Moving an account writes in `order` every account shown.
+  - An account or a repository changed reads the pull requests again, once, when the page closes. The
+    list then reads `Loading…` until the answer. An agent shown again is read at once.
+- **What cannot be changed** is said in its place, and the file is left as it is (`SETTINGS-ERROR`):
+  - a key that is not valid shows its line in place of its controls: the boxes for `hide_agents`, the row
+    for `threshold`, the arrows for `order`, the whole section for `exclude`;
+  - a file that is not JSON, or cannot be read, shows its line in place of both sections;
+  - over 100 left out, the change is refused: `100 are left out already. Edit config.json to change more.`
+  - a file that cannot be written gives `config.json could not be written.` and the control goes back.
+    These last two show under the header, until the next change.
+- **Keys**: `↑` `↓` move from row to row, shown by the bar of §4 on the middle one; `Space` or `Enter` ticks a box; `+` and `−`
+  (`-`) raise or lower the share, and move an account up or down. `PgUp`, `PgDn`, `Home`, `End`, `q` and
+  `Ctrl+C` act as on the list.
 
 ## 10. Failures
 
@@ -391,7 +433,7 @@ additions are in `MON.kit.js`. The data is fictional. Narrow states are 48x40, w
 | `HOME-EMPTY` | §5 no pull request |
 | `HOME-OFFLINE` | §10 the last list under its message |
 | `HOME-QUOTA-PROBLEMS` | §7 an agent not signed in, one that failed over an old reading, a window that was reset |
-| `HOME-CONFIG` | §9 `owners` not valid |
+| `HOME-CONFIG` | §9 `exclude` not valid |
 | `DETAIL` | §6 failed and pending checks, labels, the button and the description |
 | `DETAIL-GREEN` | §6 all green, with a short title |
 | `DETAIL-UNAVAILABLE` | §5, §6 a draft whose checks could not be read |
@@ -399,6 +441,9 @@ additions are in `MON.kit.js`. The data is fictional. Narrow states are 48x40, w
 | `WIDE-HOME` | §3 the wide layout, the focus on the list |
 | `WIDE-DETAIL` | §3, §4 the focus on the detail, its column scrolled past the quotas |
 | `WIDE-NO-BROWSER` | §4 the line at the bottom |
+| `SETTINGS` | §9 the page, an account left out, a repository left out |
+| `SETTINGS-ERROR` | §9 `threshold` not valid, and the accounts that could not be read |
+| `WIDE-SETTINGS` | §9 the same page in the wide layout, moved by keys |
 
 ## Plans
 
@@ -429,7 +474,7 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - Tests in a pseudo-terminal: the terminal is restored after `q`, `Ctrl+C`, SIGTERM and an exception;
     both arrow forms; a lone `Esc`; a press released elsewhere does nothing; a resize across 100
     columns; `Too small`; `NO_COLOR`; a wide character cut at the edge; an escape sequence in a text
-    drawn as plain characters; no byte written when nothing changed.
+    drawn as plain characters; no byte written when nothing changed; the header's version, the manifest's.
   - A test reads the targets drawn, and fails on a control of the narrow layout under 3 by 6 cells. Each
     later plan runs it on its own screens.
   - Widths: a combining mark, a joined emoji, one with a variation selector, a flag, each drawn next to a
@@ -446,6 +491,7 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     included.
   - `bin/greenlight.py` would hide the package `bin/greenlight/` from imports: name the script
     otherwise, such as `bin/gl.py`.
+  - Python 3.10 has no `tomllib`: read the manifest's `version` line.
   - release-please's `extra-files` takes a `toml` entry with a `jsonpath`. It must sit inside the
     package's block to apply; check it on the release PR.
   - `requires-python` pins 3.14 today: widen it, and lock again.
@@ -454,13 +500,13 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
 
 ### MON-P2: Pull requests
 
-- **Scope**: §5, §6, §8 for the pull requests, §9's `author`, `owners` and `exclude` with the
-  settings' errors, §10's first table, and all of §4 that P1 left: the selection, the focus, **Open on
+- **Scope**: §5, §6, §8 for the pull requests, §9's `author`, `order` and `exclude` with the
+  file's errors, §10's first table, and all of §4 that P1 left: the selection, the focus, **Open on
   GitHub**, the host's browser and its failure. The components they need move from `MON.kit.js` to
   `kit.js` with their `source`: the pull request, the label, the CI and its bar, the detail, and
   the Markdown texts.
-- **Temporary restrictions**: no quotas: the narrow home page starts with the list, and the wide right
-  column holds the detail alone.
+- **Temporary restrictions**: no **Settings** button nor `s`, until `MON-P4`; no quotas: the
+  narrow home page starts with the list, and the wide right column holds the detail alone.
 - **Acceptance**:
   - Tests with a stub `gh`: each status of §5, a check run twice, more than 100 checks, labels, groups
     and their order, 31 results, partial data with an exit code of 1, each message of §10's first
@@ -468,7 +514,8 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     success, a failure past the first 100 checks, another `gh` account at the next opening, `GH_TOKEN`
     set, two commit statuses of different contexts and two of the same one, a control character in a
     title and in a description, a link with another scheme, each Markdown form of §6, a detail that is
-    gone, the kept list shown before the answer, then dropped when `owners` changes, files readable by
+    gone, the kept list shown before the answer, then dropped when `exclude` changes, an excluded account and
+    an excluded repository, files readable by
     the user alone, two writers at once.
   - In a pseudo-terminal, by keys and by pointer: open a detail and come back, both layouts and a resize
     between them; a selection that moves, then leaves the list, with the detail open and closed; `o` and a
@@ -484,16 +531,15 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - The request was measured on 2026-12-24 with 20 pull requests, bodies and checks included: 2 to 5
     seconds, a cost of 1 of the 5,000 points an hour. One had 277 checks, so
     `checkRunCountsByState` and `statusContextCountsByState` are needed.
-  - `user:` in a GitHub search takes an organization too, and several are an "or".
+  - `-user:` in a GitHub search takes an organization too. Checked on 2026-12-25: 100 `-repo:` terms, 2,900
+    characters, then one more, still apply that last one, and a name that does not exist is ignored.
 
 ### MON-P3: Agent quotas
 
 - **Scope**: §7, §8 for the quotas, §9's `threshold`, `hide_agents` and `agents`, §10's agents, the
   scrolling of the quotas with the list and the detail (§3, §4), and the gauge and the agent, moved from
-  `MON.kit.js` to `kit.js` with their `source`. `MON.kit.js` then holds only
-  `x-wide-char`, which no plan builds: it draws in a page what the engine does by itself. It moves
-  to `kit.js`, its `source` the engine's function that measures a width, and the file is deleted.
-- **Temporary restrictions**: none; it lifts `MON-P2`'s.
+  `MON.kit.js` to `kit.js` with their `source`.
+- **Temporary restrictions**: `MON-P2`'s on **Settings** alone; it lifts the other.
 - **Acceptance**:
   - Tests with stub commands, for each agent: each answer of §7, windows and slots, resets across zones,
     midnight and the new year, each line of §10, the pace, the labels, 80.5 % at a threshold of 81; the
@@ -501,11 +547,33 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - No process of a command's group is left, a grandchild included, after a timeout, `q`, and the plugin's
     tab closed under it.
   - A signed-out `agy` opens no browser, on Linux. The PR says whether macOS was tried.
-  - Screens compared cell by cell, colors included, for every state of §11, and the wide layout at 100x10
-    with 8 agents, where everything can be scrolled to by keys and by wheel, without a pull request too.
+  - Screens compared cell by cell, colors included, for every state of §11 but the settings page's, and
+    the wide layout at 100x10 with 8 agents, where everything can be scrolled to by keys and by wheel,
+    without a pull request too.
   - In an isolated herdr session with the real commands (the settings' **Live stack**): each agent signed
     in on the host shows a share, the same as its command's own.
 - **Technical notes**:
   - Greenlight's `src/quotas.js` and its `tests/quotas.test.js` hold the parsing and its cases: port
     them. Python 3.10's `datetime.fromisoformat` refuses a final `Z`, and `round` sends a half to the even
     number.
+
+### MON-P4: Settings page
+
+- **Scope**: §9's settings page, its button in the header (§3) and its key (§4), and the components it
+  needs, moved from `MON.kit.js` to `kit.js` with their `source`. `MON.kit.js` then holds only
+  `x-wide-char`, which no plan builds: it draws in a page what the engine does by itself. It moves to
+  `kit.js`, its `source` the engine's function that measures a width, and the file is deleted.
+- **Temporary restrictions**: none; it lifts `MON-P2`'s and `MON-P3`'s.
+- **Acceptance**:
+  - Tests on the file: none yet, a directory missing, an unknown key kept, a change made by another
+    program while the page is open, a link followed, a file that cannot be written, one that is not JSON,
+    each key not valid, a 101st exclusion, `threshold` at 50, 82 and 100.
+  - Tests with a stub `gh`: an account left out, then back with its repositories as they were; one named
+    only by the settings; the order, for the list too; the answer that fails, and the one that comes after
+    the page closed; several changes, and one read when it closes.
+  - In a pseudo-terminal, by keys and by pointer: each control, **Back** to the list and to a detail at the
+    same place, and a resize between both layouts.
+  - Screens compared cell by cell, colors included, for the three settings states of §11 and every state
+    whose header has the button.
+  - In an isolated herdr session with the real `gh`, attached at 48x40: leaving out one repository takes its
+    pull requests off the list, and ticking it brings them back.

@@ -8,8 +8,8 @@ window.KIT = {
       rule: 'A tap target in the narrow layout is at least 3 rows by 6 columns.',
       check(el) {
         if (el.closest('x-page[layout="wide"]')) return false;
-        if (!el.matches('x-button, x-pull-request, [data-goto]')) return false;
-        return !el.matches('x-pull-request, x-button:not([size="compact"])') ||
+        if (!el.matches('x-button, x-toggle, x-pull-request, [data-goto]')) return false;
+        return !el.matches('x-toggle, x-pull-request, x-button') ||
           Number(el.getAttribute('rows') ?? 3) < 3 || Number(el.getAttribute('cols') ?? 6) < 6;
       },
     },
@@ -19,7 +19,7 @@ window.KIT = {
         if (el.matches('x-quota')) return !el.getAttribute('percent') ||
           (el.getAttribute('tone') === 'stale' && !el.nextElementSibling?.textContent.includes('last reading'));
         if (el.matches('x-checks')) return el.getAttribute('status') !== 'unavailable' && !el.getAttribute('counts');
-        if (el.matches('x-message, x-label, x-check')) return !el.textContent.trim();
+        if (el.matches('x-message, x-label, x-check, x-toggle')) return !el.textContent.trim();
         return false; // Pull request and CI signs are built into their status variants.
       },
     },

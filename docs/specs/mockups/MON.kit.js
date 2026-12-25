@@ -38,30 +38,35 @@
           :host([layout="wide"]) { width: calc(120 * var(--cell)); }`,
       },
       'x-header': {
-        summary: 'Monitor age and action, or Back and the repository',
-        props: ['age', 'repository'],
-        html: '<slot name="back"></slot><b>Greenlight</b><strong>{{repository}}</strong><span>{{age}}</span><slot></slot>' +
+        summary: 'Monitor version, age and actions, or Back and a page title',
+        attrs: { layout: ['narrow', 'wide'] },
+        props: ['age', 'repository', 'page', 'version'],
+        html: '<slot name="back"></slot><strong>{{repository}}{{page}}</strong>' +
+          '<section><span><b>Greenlight</b> {{version}}</span><span>{{age}}</span></section><slot></slot>' +
           '<div>' + '─'.repeat(120) + '</div>',
         css: `:host { display: flex; align-items: center; margin-bottom: var(--row); height: calc(3 * var(--row));
           position: relative; color: var(--strong); }
           div { position: absolute; bottom: 0; width: 100%; pointer-events: none; ${line} color: var(--muted); }
-          b { ${inset} color: var(--accent); } strong:not(:empty) { ${inset} }
-          :host([repository]) b { display: none; } span { flex: 1; color: var(--muted); }`,
+          b { color: var(--accent); } strong:not(:empty) { ${inset} }
+          section { ${inset} flex: 1; align-self: start; color: var(--muted); white-space: pre; }
+          span { display: block; }
+          :host([layout="wide"]) section { display: flex; align-self: center; gap: calc(2 * var(--cell)); }
+          :host([repository]) section, :host([page]) section { display: none; }`,
       },
       'x-button': {
-        summary: 'Header action or Open on GitHub',
-        note: 'The external link covers every button cell, including padding.',
-        attrs: { variant: ['primary', 'secondary'], size: ['full', 'compact'] },
+        summary: 'Header action, setting adjustment or Open on GitHub',
+        note: 'Three rows of target. Open on GitHub looks two rows tall: half blocks fill half of the first and last.',
+        attrs: { variant: ['primary', 'secondary'], size: ['standard', 'adjustment'] },
         sample: 'Open on GitHub',
         css: `:host { display: grid; place-items: center; height: calc(3 * var(--row));
           font-weight: bold; cursor: pointer; }
-          :host([variant="primary"]) { background: var(--accent); color: var(--bg); }
-          :host([variant="secondary"]) { width: calc(14 * var(--cell)); box-sizing: border-box;
+          :host([variant="primary"]) { width: calc(24 * var(--cell)); margin-inline: calc(2 * var(--cell)); color: var(--bg);
+            background: linear-gradient(var(--accent), var(--accent)) no-repeat center / 100% calc(2 * var(--row)); }
+          :host([variant="secondary"]) { box-sizing: border-box;
             justify-items: end; padding-right: calc(2 * var(--cell)); color: var(--accent); }
-          :host([slot="back"]) { justify-items: start; padding-left: calc(2 * var(--cell)); }
-          :host([aria-disabled="true"]) { cursor: default; }
-          :host([size="compact"]) { height: var(--row); width: calc(18 * var(--cell));
-            margin-inline: calc(2 * var(--cell)); }`,
+          :host([slot="back"]) { width: calc(14 * var(--cell)); justify-items: start; padding-left: calc(2 * var(--cell)); }
+          :host([size="adjustment"]) { width: calc(6 * var(--cell)); }
+          :host([aria-disabled="true"]) { cursor: default; }`,
       },
       'x-columns': {
         summary: 'List and quota/detail panes with independent clipping',
@@ -85,8 +90,41 @@
         css: `:host { overflow: hidden; }
           :host([offset="10"]) div { margin-top: calc(-10 * var(--row)); }`,
       },
+      'x-settings': {
+        summary: 'Settings page with controls kept near their labels',
+        css: ':host { max-width: calc(60 * var(--cell)); }',
+      },
+      'x-setting': {
+        summary: 'One setting with optional decrease and increase actions',
+        attrs: { selected: ['no', 'yes'] },
+        html: '<div><slot></slot></div><slot name="decrease"></slot><slot name="increase"></slot>',
+        css: `:host { display: grid; align-items: center; height: calc(3 * var(--row));
+            grid-template-columns: auto repeat(2, calc(6 * var(--cell))); }
+          div { grid-column: 1; grid-row: 1; position: relative; }
+          :host([selected="yes"]) div::before { content: "▌"; color: var(--accent);
+            position: absolute; top: var(--row); pointer-events: none; }
+          ::slotted([slot="decrease"]) { grid-column: 2; grid-row: 1; }
+          ::slotted([slot="increase"]) { grid-column: 3; grid-row: 1; }`,
+      },
+      'x-toggle': {
+        summary: 'Include or leave out an agent, account or repository',
+        attrs: { checked: ['yes', 'no'], kind: ['agent', 'account', 'repository'] },
+        sample: 'Claude',
+        html: '<b></b> <slot></slot>',
+        css: `:host { ${inset} display: block; padding-block: var(--row); cursor: pointer; white-space: pre; }
+          b::before { content: "[x]"; color: var(--success); }
+          :host([checked="no"]) b::before { content: "[ ]"; color: var(--muted); }
+          :host([kind="account"]) { font-weight: bold; }
+          :host([kind="repository"]) { padding-left: calc(4 * var(--cell)); }`,
+      },
+      'x-threshold': {
+        summary: 'Usage percentage at which the warning starts',
+        props: ['percent'],
+        html: 'Yellow from <b>{{percent}} %</b>',
+        css: `:host { ${inset} } b { color: var(--warning); }`,
+      },
       'x-heading': {
-        summary: 'Owner and count, or focused repository',
+        summary: 'Section name, owner and count, or repository',
         sample: 'avery · 5',
         html: '<b><slot></slot></b><span>' + '─'.repeat(60) + '</span>',
         css: `:host { ${inset} ${line} display: flex; gap: var(--cell); color: var(--accent); }

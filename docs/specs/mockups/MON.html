@@ -78,7 +78,10 @@
 <template data-state id="HOME" data-screen="Home" data-summary="Quotas and pull requests"
   data-label="Greenlight — Quotas and pull requests" data-route="monitor / Home" data-rules="§3, §5, §7" data-kind="happy">
   <x-page>
-    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="HOME">Refresh</x-button></x-header>
+    <x-header version="v0.1.0" age="updated 2 min ago">
+      <x-button variant="secondary" data-goto="SETTINGS">Settings</x-button>
+      <x-button variant="secondary" data-goto="HOME">Refresh</x-button>
+    </x-header>
     <x-viewport>
       <x-quotas>
         <x-agent name="Claude">
@@ -114,7 +117,10 @@
 <template data-state id="HOME-SCROLLED" data-screen="Home" data-summary="End of the list"
   data-label="Greenlight — End of the list" data-route="monitor / Home" data-rules="§3, §4, §5" data-kind="edge">
   <x-page>
-    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="HOME-SCROLLED">Refresh</x-button></x-header>
+    <x-header version="v0.1.0" age="updated 2 min ago">
+      <x-button variant="secondary" data-goto="SETTINGS">Settings</x-button>
+      <x-button variant="secondary" data-goto="HOME-SCROLLED">Refresh</x-button>
+    </x-header>
     <x-viewport offset="10">
       <x-quotas>
         <x-agent name="Claude">
@@ -150,7 +156,10 @@
 <template data-state id="HOME-LOADING" data-screen="Home" data-summary="First opening"
   data-label="Greenlight — First opening" data-route="monitor / Home" data-rules="§3, §8" data-kind="edge">
   <x-page>
-    <x-header><x-button variant="secondary" aria-disabled="true">Refreshing…</x-button></x-header>
+    <x-header version="v0.1.0">
+      <x-button variant="secondary" data-goto="SETTINGS">Settings</x-button>
+      <x-button variant="secondary" aria-disabled="true">Refreshing…</x-button>
+    </x-header>
     <x-viewport>
       <x-quotas>
         <x-agent name="Claude">
@@ -171,7 +180,10 @@
 <template data-state id="HOME-EMPTY" data-screen="Home" data-summary="No open pull request"
   data-label="Greenlight — No open pull request" data-route="monitor / Home" data-rules="§5, §7" data-kind="edge">
   <x-page>
-    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="HOME-EMPTY">Refresh</x-button></x-header>
+    <x-header version="v0.1.0" age="updated 2 min ago">
+      <x-button variant="secondary" data-goto="SETTINGS">Settings</x-button>
+      <x-button variant="secondary" data-goto="HOME-EMPTY">Refresh</x-button>
+    </x-header>
     <x-viewport>
       <x-quotas>
         <x-agent name="Claude">
@@ -195,7 +207,10 @@
 <template data-state id="HOME-OFFLINE" data-screen="Home" data-summary="Last list while offline"
   data-label="Greenlight — Last list while offline" data-route="monitor / Home" data-rules="§8, §10" data-kind="error">
   <x-page>
-    <x-header age="updated 18 min ago"><x-button variant="secondary" data-goto="HOME-OFFLINE">Refresh</x-button></x-header>
+    <x-header version="v0.1.0" age="updated 18 min ago">
+      <x-button variant="secondary" data-goto="SETTINGS">Settings</x-button>
+      <x-button variant="secondary" data-goto="HOME-OFFLINE">Refresh</x-button>
+    </x-header>
     <x-viewport>
       <x-quotas>
         <x-agent name="Claude">
@@ -232,7 +247,10 @@
 <template data-state id="HOME-QUOTA-PROBLEMS" data-screen="Home" data-summary="Timeout, sign-in and reset"
   data-label="Greenlight — Timeout, sign-in and reset" data-route="monitor / Home" data-rules="§7, §10" data-kind="error">
   <x-page>
-    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="HOME-QUOTA-PROBLEMS">Refresh</x-button></x-header>
+    <x-header version="v0.1.0" age="updated 2 min ago">
+      <x-button variant="secondary" data-goto="SETTINGS">Settings</x-button>
+      <x-button variant="secondary" data-goto="HOME-QUOTA-PROBLEMS">Refresh</x-button>
+    </x-header>
     <x-viewport>
       <x-quotas>
         <x-agent name="Claude">
@@ -264,11 +282,14 @@
   </x-page>
 </template>
 
-<template data-state id="HOME-CONFIG" data-screen="Home" data-summary="Invalid owners"
-  data-label="Greenlight — Invalid owners" data-route="monitor / Home" data-rules="§9" data-kind="error">
+<template data-state id="HOME-CONFIG" data-screen="Home" data-summary="Invalid exclude"
+  data-label="Greenlight — Invalid exclude" data-route="monitor / Home" data-rules="§9" data-kind="error">
   <x-page>
-    <x-header><x-button variant="secondary" data-goto="HOME-CONFIG">Refresh</x-button></x-header>
-    <x-message tone="warning" gap="1">config.json: owners is not valid.</x-message>
+    <x-header version="v0.1.0">
+      <x-button variant="secondary" data-goto="SETTINGS">Settings</x-button>
+      <x-button variant="secondary" data-goto="HOME-CONFIG">Refresh</x-button>
+    </x-header>
+    <x-message tone="warning" gap="1">config.json: exclude is not valid.</x-message>
     <x-viewport>
       <x-quotas>
         <x-agent name="Claude">
@@ -410,7 +431,10 @@ See the <x-text variant="link">cursor guide</x-text> for more examples.</x-descr
 <template data-state id="WIDE-HOME" data-screen="Wide" data-summary="List focused"
   data-label="Greenlight — List focused" data-route="monitor / Wide" data-rules="§3, §4, §5, §6, §7" data-kind="happy">
   <x-page layout="wide">
-    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="WIDE-HOME">Refresh</x-button></x-header>
+    <x-header version="v0.1.0" layout="wide" age="updated 2 min ago">
+      <x-button variant="secondary" data-goto="WIDE-SETTINGS">Settings</x-button>
+      <x-button variant="secondary" data-goto="WIDE-HOME">Refresh</x-button>
+    </x-header>
     <x-columns focus="list">
       <x-viewport slot="list">
         <x-heading>avery · 5</x-heading>
@@ -449,7 +473,7 @@ See the <x-text variant="link">cursor guide</x-text> for more examples.</x-descr
           <x-check status="failed">test / split panes</x-check>
           <x-check status="pending">build / macOS</x-check>
         </x-checks>
-        <x-button size="compact" data-goto="WIDE-NO-BROWSER">Open on GitHub</x-button>
+        <x-button data-goto="WIDE-NO-BROWSER">Open on GitHub</x-button>
         <x-description data-goto="WIDE-DETAIL"><x-text variant="heading">What changed</x-text>
 
 Closing a split used to send the cursor to
@@ -489,7 +513,10 @@ See the <x-text variant="link">cursor guide</x-text> for more examples.</x-descr
 <template data-state id="WIDE-DETAIL" data-screen="Wide" data-summary="Detail focused and scrolled"
   data-label="Greenlight — Detail focused and scrolled" data-route="monitor / Wide" data-rules="§3, §4, §6" data-kind="happy">
   <x-page layout="wide">
-    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="WIDE-DETAIL">Refresh</x-button></x-header>
+    <x-header version="v0.1.0" layout="wide" age="updated 2 min ago">
+      <x-button variant="secondary" data-goto="WIDE-SETTINGS">Settings</x-button>
+      <x-button variant="secondary" data-goto="WIDE-DETAIL">Refresh</x-button>
+    </x-header>
     <x-columns focus="detail">
       <x-viewport slot="list">
         <x-heading>avery · 5</x-heading>
@@ -528,7 +555,7 @@ See the <x-text variant="link">cursor guide</x-text> for more examples.</x-descr
           <x-check status="failed">test / split panes</x-check>
           <x-check status="pending">build / macOS</x-check>
         </x-checks>
-        <x-button size="compact">Open on GitHub</x-button>
+        <x-button>Open on GitHub</x-button>
         <x-description><x-text variant="heading">What changed</x-text>
 
 Closing a split used to send the cursor to
@@ -568,7 +595,10 @@ See the <x-text variant="link">cursor guide</x-text> for more examples.</x-descr
 <template data-state id="WIDE-NO-BROWSER" data-screen="Wide" data-summary="Browser unavailable"
   data-label="Greenlight — Browser unavailable" data-route="monitor / Wide" data-rules="§4" data-kind="error">
   <x-page layout="wide">
-    <x-header age="updated 2 min ago"><x-button variant="secondary" data-goto="WIDE-NO-BROWSER">Refresh</x-button></x-header>
+    <x-header version="v0.1.0" layout="wide" age="updated 2 min ago">
+      <x-button variant="secondary" data-goto="WIDE-SETTINGS">Settings</x-button>
+      <x-button variant="secondary" data-goto="WIDE-NO-BROWSER">Refresh</x-button>
+    </x-header>
     <x-columns focus="list" footer="present">
       <x-viewport slot="list">
         <x-heading>avery · 5</x-heading>
@@ -607,7 +637,7 @@ See the <x-text variant="link">cursor guide</x-text> for more examples.</x-descr
           <x-check status="failed">test / split panes</x-check>
           <x-check status="pending">build / macOS</x-check>
         </x-checks>
-        <x-button size="compact">Open on GitHub</x-button>
+        <x-button>Open on GitHub</x-button>
         <x-description data-goto="WIDE-DETAIL"><x-text variant="heading">What changed</x-text>
 
 Closing a split used to send the cursor to
@@ -642,6 +672,108 @@ See the <x-text variant="link">cursor guide</x-text> for more examples.</x-descr
       </x-viewport>
     </x-columns>
     <x-message tone="warning">No browser on this host. Ctrl+click the button.</x-message>
+  </x-page>
+</template>
+
+<template data-state id="SETTINGS" data-screen="Settings" data-summary="Agents, accounts and repositories"
+  data-label="Greenlight — Agents, accounts and repositories" data-route="monitor / Settings" data-rules="§3, §4, §9" data-kind="happy">
+  <x-page>
+    <x-header page="Settings"><x-button slot="back" variant="secondary" data-goto="HOME">Back</x-button></x-header>
+    <x-viewport>
+      <x-settings>
+        <x-heading>Agents</x-heading>
+        <x-setting><x-toggle kind="agent" checked="yes">Claude</x-toggle></x-setting>
+        <x-setting><x-toggle kind="agent" checked="yes">Codex</x-toggle></x-setting>
+        <x-setting><x-toggle kind="agent" checked="no">Antigravity</x-toggle></x-setting>
+        <x-setting>
+          <x-threshold percent="80"></x-threshold>
+          <x-button slot="decrease" variant="secondary" size="adjustment">−</x-button>
+          <x-button slot="increase" variant="secondary" size="adjustment">+</x-button>
+        </x-setting>
+        <x-heading>Accounts and repositories</x-heading>
+        <x-setting>
+          <x-toggle kind="account" checked="yes">avery</x-toggle>
+          <x-button slot="increase" variant="secondary" size="adjustment">↓</x-button>
+        </x-setting>
+        <x-setting><x-toggle kind="repository" checked="no">icebox</x-toggle></x-setting>
+        <x-setting><x-toggle kind="repository" checked="yes">reed</x-toggle></x-setting>
+        <x-setting>
+          <x-toggle kind="account" checked="yes">acme</x-toggle>
+          <x-button slot="decrease" variant="secondary" size="adjustment">↑</x-button>
+          <x-button slot="increase" variant="secondary" size="adjustment">↓</x-button>
+        </x-setting>
+        <x-setting><x-toggle kind="repository" checked="yes">sprig</x-toggle></x-setting>
+        <x-setting><x-toggle kind="repository" checked="yes">twill</x-toggle></x-setting>
+        <x-setting>
+          <x-toggle kind="account" checked="no">orbit</x-toggle>
+          <x-button slot="decrease" variant="secondary" size="adjustment">↑</x-button>
+        </x-setting>
+      </x-settings>
+    </x-viewport>
+  </x-page>
+</template>
+
+<template data-state id="SETTINGS-ERROR" data-screen="Settings" data-summary="Invalid threshold and GitHub offline"
+  data-label="Greenlight — Invalid threshold and GitHub offline" data-route="monitor / Settings" data-rules="§3, §4, §9" data-kind="error">
+  <x-page>
+    <x-header page="Settings"><x-button slot="back" variant="secondary" data-goto="HOME">Back</x-button></x-header>
+    <x-viewport>
+      <x-settings>
+        <x-heading>Agents</x-heading>
+        <x-setting><x-toggle kind="agent" checked="yes">Claude</x-toggle></x-setting>
+        <x-setting><x-toggle kind="agent" checked="yes">Codex</x-toggle></x-setting>
+        <x-setting><x-toggle kind="agent" checked="no">Antigravity</x-toggle></x-setting>
+        <x-message tone="warning" gap="1">config.json: threshold is not valid.</x-message>
+        <x-heading>Accounts and repositories</x-heading>
+        <x-setting>
+          <x-toggle kind="account" checked="yes">avery</x-toggle>
+          <x-button slot="increase" variant="secondary" size="adjustment">↓</x-button>
+        </x-setting>
+        <x-setting>
+          <x-toggle kind="account" checked="yes">acme</x-toggle>
+          <x-button slot="decrease" variant="secondary" size="adjustment">↑</x-button>
+        </x-setting>
+        <x-message tone="danger">Could not reach GitHub.</x-message>
+      </x-settings>
+    </x-viewport>
+  </x-page>
+</template>
+
+<template data-state id="WIDE-SETTINGS" data-screen="Wide" data-summary="Account selected by keyboard"
+  data-label="Greenlight — Account selected by keyboard" data-route="monitor / Settings" data-rules="§3, §4, §9" data-kind="happy">
+  <x-page layout="wide">
+    <x-header page="Settings"><x-button slot="back" variant="secondary" data-goto="WIDE-HOME">Back</x-button></x-header>
+    <x-viewport>
+      <x-settings>
+        <x-heading>Agents</x-heading>
+        <x-setting><x-toggle kind="agent" checked="yes">Claude</x-toggle></x-setting>
+        <x-setting><x-toggle kind="agent" checked="yes">Codex</x-toggle></x-setting>
+        <x-setting><x-toggle kind="agent" checked="no">Antigravity</x-toggle></x-setting>
+        <x-setting>
+          <x-threshold percent="80"></x-threshold>
+          <x-button slot="decrease" variant="secondary" size="adjustment">−</x-button>
+          <x-button slot="increase" variant="secondary" size="adjustment">+</x-button>
+        </x-setting>
+        <x-heading>Accounts and repositories</x-heading>
+        <x-setting>
+          <x-toggle kind="account" checked="yes">avery</x-toggle>
+          <x-button slot="increase" variant="secondary" size="adjustment">↓</x-button>
+        </x-setting>
+        <x-setting><x-toggle kind="repository" checked="no">icebox</x-toggle></x-setting>
+        <x-setting><x-toggle kind="repository" checked="yes">reed</x-toggle></x-setting>
+        <x-setting selected="yes">
+          <x-toggle kind="account" checked="yes">acme</x-toggle>
+          <x-button slot="decrease" variant="secondary" size="adjustment">↑</x-button>
+          <x-button slot="increase" variant="secondary" size="adjustment">↓</x-button>
+        </x-setting>
+        <x-setting><x-toggle kind="repository" checked="yes">sprig</x-toggle></x-setting>
+        <x-setting><x-toggle kind="repository" checked="yes">twill</x-toggle></x-setting>
+        <x-setting>
+          <x-toggle kind="account" checked="no">orbit</x-toggle>
+          <x-button slot="decrease" variant="secondary" size="adjustment">↑</x-button>
+        </x-setting>
+      </x-settings>
+    </x-viewport>
   </x-page>
 </template>
 
