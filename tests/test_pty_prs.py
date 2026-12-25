@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 from conftest import GL_SCRIPT
+from greenlight.store import save_pr_snapshot
+from screen_dump import sample_snapshot
 
 
 def _write_exe(path: Path, body: str) -> Path:
@@ -42,6 +45,24 @@ def _make_pr_node(owner: str, repo: str, number: int, title: str, updated_at: st
                                 "nodes": [
                                     {
                                         "__typename": "CheckRun",
+                                        "name": "old-commit-check",
+                                        "status": "COMPLETED",
+                                        "conclusion": "FAILURE",
+                                        "startedAt": updated_at,
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                },
+                {
+                    "commit": {
+                        "statusCheckRollup": {
+                            "contexts": {
+                                "totalCount": 1,
+                                "nodes": [
+                                    {
+                                        "__typename": "CheckRun",
                                         "name": "pytest",
                                         "status": "COMPLETED",
                                         "conclusion": "SUCCESS",
@@ -51,7 +72,7 @@ def _make_pr_node(owner: str, repo: str, number: int, title: str, updated_at: st
                             }
                         }
                     }
-                }
+                },
             ]
         },
     }
@@ -65,15 +86,32 @@ def _install_gh_sequence(bin_dir: Path, state_file: Path, responses: list[dict],
     _write_exe(
         bin_dir / "gh",
         f"""
-import json, sys
+import json, re, sys
 from pathlib import Path
 if sys.argv[1:3] == ["config", "get"]:
     print({user!r})
     sys.exit(0)
+query = ""
+for arg in sys.argv[1:]:
+    if arg.startswith("query="):
+        query = arg[len("query="):]
+        break
+m = re.search(r"commits\\s*\\(\\s*(first|last)\\s*:\\s*(\\d+)\\s*\\)", query)
+if not m:
+    print("missing commits selector in query", file=sys.stderr)
+    sys.exit(1)
+direction, count = m.group(1), int(m.group(2))
 counter = Path({str(counter)!r})
 idx = int(counter.read_text(encoding="utf-8").strip())
 data = json.loads(Path({str(responses_file)!r}).read_text(encoding="utf-8"))
 payload = data[min(idx, len(data) - 1)]
+for node in payload.get("data", {{}}).get("search", {{}}).get("nodes", []):
+    if isinstance(node, dict) and isinstance(node.get("commits"), dict):
+        cnodes = node["commits"].get("nodes", [])
+        if direction == "last":
+            node["commits"]["nodes"] = cnodes[-count:]
+        else:
+            node["commits"]["nodes"] = cnodes[:count]
 counter.write_text(str(idx + 1), encoding="utf-8")
 print(json.dumps(payload))
 """,
@@ -97,8 +135,12 @@ def test_pty_open_detail_and_back_keys_and_pointer(spawn_pty, tmp_path: Path):
     _install_gh_sequence(bin_dir, tmp_path / "s", [payload])
 
     pty = spawn_pty([sys.executable, str(GL_SCRIPT), "monitor"], cols=48, rows=30, extra_env={"PATH": str(bin_dir)})
-    # Wait for full frame including the second PR and settled Refresh header.
-    pty.wait_for(lambda b: b"#101" in b and b"#102" in b and b"Beta" in b and b"Refresh" in b and b"just now" in b)
+    # Wait for full frame including head-commit green check (CI 1/1, not old commit's CI 0/1).
+    out = pty.wait_for(
+        lambda b: b"#101" in b and b"#102" in b and b"Beta" in b and b"Refresh" in b and b"just now" in b
+    )
+    assert b"CI 1/1" in out
+    assert b"CI 0/1" not in out
 
     # Move selection down to #102 and open detail with Enter.
     pty.clear_buffer()
@@ -304,3 +346,54 @@ def test_pty_open_browser_present_missing_and_no_display(spawn_pty, tmp_path: Pa
     pty3.wait_for(lambda b: b"No browser on this host. Ctrl+click the button." in b)
     pty3.send(b"q")
     assert pty3.wait_exit() == 0
+
+
+def test_pty_kept_list_never_waits_for_github_and_slow_gh_config_never_blocks_first_frame(spawn_pty, tmp_path: Path):
+    # normal `gh config get user` renders the kept list while GraphQL is still running;
+    # a stalled `gh config get user` renders `Loading…` immediately and lets `q` exit without waiting.
+    state_dir = tmp_path / "state"
+    assert save_pr_snapshot(state_dir, sample_snapshot()) is True
+
+    # 1. Normal `gh config get user`, slow GraphQL -> the kept list appears first.
+    bin_fast_user = tmp_path / "bin-fast-user"
+    _write_exe(
+        bin_fast_user / "gh",
+        """
+import sys, time
+if sys.argv[1:3] == ["config", "get"]:
+    print("avery")
+    sys.exit(0)
+time.sleep(10)
+""",
+    )
+    t0 = time.monotonic()
+    pty1 = spawn_pty(
+        [sys.executable, str(GL_SCRIPT), "monitor"],
+        cols=48,
+        rows=24,
+        extra_env={"PATH": str(bin_fast_user), "HERDR_PLUGIN_STATE_DIR": str(state_dir)},
+    )
+    pty1.wait_for(lambda b: b"#284" in b and b"Refreshing" in b)
+    elapsed_fast = time.monotonic() - t0
+    assert elapsed_fast < 2.0, f"kept list waited {elapsed_fast:.3f}s for GitHub's answer"
+    pty1.send(b"q")
+    assert pty1.wait_exit() == 0
+
+    # 2. Slow `gh config get user` (5s) -> `Loading…` appears immediately without waiting 3s!
+    bin_slow_user = tmp_path / "bin-slow-user"
+    _write_exe(
+        bin_slow_user / "gh",
+        "import time\ntime.sleep(5)\n",
+    )
+    t1 = time.monotonic()
+    pty2 = spawn_pty(
+        [sys.executable, str(GL_SCRIPT), "monitor"],
+        cols=48,
+        rows=24,
+        extra_env={"PATH": str(bin_slow_user), "HERDR_PLUGIN_STATE_DIR": str(state_dir)},
+    )
+    pty2.wait_for(lambda b: b"Loading" in b and b"Refreshing" in b)
+    elapsed_loading = time.monotonic() - t1
+    assert elapsed_loading < 2.0, f"first frame blocked for {elapsed_loading:.3f}s"
+    pty2.send(b"q")
+    assert pty2.wait_exit() == 0

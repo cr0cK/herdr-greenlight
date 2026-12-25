@@ -13,9 +13,9 @@ DEFAULT_AUTHOR = "@me"
 MAX_EXCLUDE = 100
 
 # MON §9: letters, digits and single `-` inside, 39 characters at most.
-_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+_ACCOUNT_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
 # MON §9: letters, digits, `.`, `_` and `-`.
-_REPO_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_REPO_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 ERR_INVALID_JSON = "config.json is not valid JSON."
 ERR_UNREADABLE = "config.json could not be read."
@@ -24,7 +24,7 @@ PRS_BLOCKED_MESSAGE = "Pull requests are not read. Fix config.json, then open Gr
 
 def is_valid_account(name: str) -> bool:
     """Return True if `name` is a valid GitHub account or organization login."""
-    return bool(_ACCOUNT_RE.match(name))
+    return bool(_ACCOUNT_RE.fullmatch(name))
 
 
 def is_valid_author(value: Any) -> bool:
@@ -44,7 +44,7 @@ def is_valid_exclude_entry(value: Any) -> bool:
     if len(parts) != 2:
         return False
     owner, repo = parts
-    return is_valid_account(owner) and bool(_REPO_RE.match(repo)) and repo not in (".", "..")
+    return is_valid_account(owner) and bool(_REPO_RE.fullmatch(repo)) and repo not in (".", "..")
 
 
 def _dedupe_case_insensitive(items: list[str]) -> tuple[str, ...]:

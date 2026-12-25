@@ -488,9 +488,6 @@ def build_state_app(name: str) -> tuple[MonitorApp, int, int]:
         grid = Grid(cols, rows)
         ctx.frame = app.view(ctx).render(grid)
         app.on_event(KeyEvent("enter"), ctx)
-        ctx.frame = app.view(ctx).render(Grid(cols, rows))
-        for _ in range(12):
-            app.on_event(KeyEvent("down"), ctx)
         return app, cols, rows
 
     if key == "WIDE-NO-BROWSER":

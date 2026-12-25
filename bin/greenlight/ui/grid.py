@@ -50,6 +50,7 @@ class ScrollAnchor:
     row: int = 0
     rows: int = 1
     key: str | None = None
+    sub: Any = None
 
 
 @dataclass(frozen=True)
@@ -128,7 +129,7 @@ class Grid:
         elif cur.width == 2 and col + 1 < self.cols and self.cells[row][col + 1].width == 0:
             self.cells[row][col + 1] = Cell()
 
-    def put_cell(
+    def _write_cell(
         self,
         row: int,
         col: int,
@@ -136,11 +137,10 @@ class Grid:
         *,
         width: int = 1,
         style: Style = DEFAULT_STYLE,
-        link: str = "",
+        safe_link: str = "",
     ) -> None:
         if row < 0 or row >= self.rows or col < 0 or col >= self.cols:
             return
-        safe_link = _clean_url(link) if link else ""
         if width == 2:
             if col + 1 >= self.cols:
                 self._clear_orphan_pair(row, col)
@@ -155,6 +155,59 @@ class Grid:
         self._clear_orphan_pair(row, col)
         self.cells[row][col] = Cell(char, 1, style, safe_link)
 
+    def put_cell(
+        self,
+        row: int,
+        col: int,
+        char: str,
+        *,
+        width: int = 1,
+        style: Style = DEFAULT_STYLE,
+        link: str = "",
+    ) -> None:
+        if row < 0 or row >= self.rows or col < 0 or col >= self.cols:
+            return
+        safe_link = _clean_url(link) if link else ""
+        self._write_cell(row, col, char, width=width, style=style, safe_link=safe_link)
+
+    def _put_text_clean(
+        self,
+        row: int,
+        col: int,
+        text: str,
+        *,
+        style: Style = DEFAULT_STYLE,
+        safe_link: str = "",
+        max_width: int | None = None,
+    ) -> int:
+        if row < 0 or row >= self.rows or col >= self.cols or not text:
+            return 0
+        limit = self.cols - col if max_width is None else min(max_width, self.cols - col)
+        if limit <= 0:
+            return 0
+        if text.isascii() and text.isprintable():
+            clipped = text[:limit]
+            row_cells = self.cells[row]
+            for offset, ch in enumerate(clipped):
+                target_col = col + offset
+                if target_col >= 0:
+                    cur = row_cells[target_col]
+                    if cur.width != 1:
+                        self._clear_orphan_pair(row, target_col)
+                    row_cells[target_col] = Cell(ch, 1, style, safe_link)
+            return len(clipped)
+        used = 0
+        for grapheme, width in iter_graphemes(text):
+            if width == 0:
+                continue
+            if used + width > limit:
+                break
+            target_col = col + used
+            if target_col >= 0:
+                self._write_cell(row, target_col, grapheme, width=width, style=style, safe_link=safe_link)
+            used += width
+        return used
+
     def put_text(
         self,
         row: int,
@@ -168,21 +221,8 @@ class Grid:
         """Draw sanitized text at `(row, col)` clipping cleanly at cell boundaries."""
         if row < 0 or row >= self.rows or col >= self.cols:
             return 0
-        limit = self.cols - col if max_width is None else min(max_width, self.cols - col)
-        if limit <= 0:
-            return 0
         safe_link = _clean_url(link) if link else ""
-        used = 0
-        for grapheme, width in iter_graphemes(text):
-            if width == 0:
-                continue
-            if used + width > limit:
-                break
-            target_col = col + used
-            if target_col >= 0:
-                self.put_cell(row, target_col, grapheme, width=width, style=style, link=safe_link)
-            used += width
-        return used
+        return self._put_text_clean(row, col, text, style=style, safe_link=safe_link, max_width=max_width)
 
     def fill_rect(
         self,
@@ -202,7 +242,7 @@ class Grid:
         safe_link = _clean_url(link) if link else ""
         for r in range(r_start, r_end):
             for c in range(c_start, c_end):
-                self.put_cell(r, c, char, width=1, style=style, link=safe_link)
+                self._write_cell(r, c, char, width=1, style=style, safe_link=safe_link)
 
     def register_target(self, target: HitTarget) -> None:
         self.targets.append(target)
@@ -262,10 +302,10 @@ class Grid:
                     c_off += cell.width
                     continue
                 if cell.width == 2 and (c_off + 1 >= copy_cols or dc + 1 >= self.cols):
-                    self.put_cell(dr, dc, " ", width=1, style=cell.style, link=cell.link)
+                    self._write_cell(dr, dc, " ", width=1, style=cell.style, safe_link=cell.link)
                     c_off += 1
                     continue
-                self.put_cell(dr, dc, cell.char, width=cell.width, style=cell.style, link=cell.link)
+                self._write_cell(dr, dc, cell.char, width=cell.width, style=cell.style, safe_link=cell.link)
                 c_off += cell.width
 
         for target in src.targets:

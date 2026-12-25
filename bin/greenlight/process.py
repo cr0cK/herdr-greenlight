@@ -66,8 +66,11 @@ class ProcessTracker:
     """Track active child process groups so timeouts and plugin shutdown leave no orphans."""
 
     def __init__(self, *, kill_grace_s: float = KILL_GRACE_S) -> None:
-        self._lock = threading.Lock()
+        self._cond = threading.Condition()
         self._active: dict[int, subprocess.Popen[bytes]] = {}
+        self._to_terminate: list[subprocess.Popen[bytes]] = []
+        self._spawning = 0
+        self._terminating = 0
         self._stopped = False
         self._kill_grace_s = kill_grace_s
 
@@ -80,9 +83,10 @@ class ProcessTracker:
         cwd: str | None = None,
     ) -> CommandResult:
         """Run `argv` in a new session/process group without a shell."""
-        with self._lock:
+        with self._cond:
             if self._stopped:
                 return CommandResult(exit_code=None, cancelled=True)
+            self._spawning += 1
 
         try:
             proc = subprocess.Popen(
@@ -96,20 +100,35 @@ class ProcessTracker:
                 close_fds=True,
             )
         except FileNotFoundError:
+            with self._cond:
+                self._spawning -= 1
+                self._cond.notify_all()
             return CommandResult(exit_code=None, not_found=True)
         except OSError as exc:
+            with self._cond:
+                self._spawning -= 1
+                self._cond.notify_all()
             return CommandResult(exit_code=None, os_error=exc.strerror or str(exc))
+        except BaseException:
+            with self._cond:
+                self._spawning -= 1
+                self._cond.notify_all()
+            raise
 
-        with self._lock:
+        with self._cond:
+            self._spawning -= 1
             if self._stopped:
-                terminate_process_group(proc, grace_s=self._kill_grace_s)
-                self._close_pipes(proc)
+                # Hand the freshly spawned process to stop_all() so it terminates outside the lock
+                # before stop_all() can return.
+                self._to_terminate.append(proc)
+                self._cond.notify_all()
                 return CommandResult(exit_code=None, cancelled=True)
             self._active[proc.pid] = proc
+            self._cond.notify_all()
 
         try:
             out_bytes, err_bytes = proc.communicate(timeout=timeout)
-            with self._lock:
+            with self._cond:
                 was_stopped = self._stopped
             return CommandResult(
                 exit_code=proc.returncode,
@@ -120,43 +139,76 @@ class ProcessTracker:
         except subprocess.TimeoutExpired:
             terminate_process_group(proc, grace_s=self._kill_grace_s)
             self._close_pipes(proc)
-            with self._lock:
+            with self._cond:
                 was_stopped = self._stopped
             return CommandResult(exit_code=None, timed_out=not was_stopped, cancelled=was_stopped)
         finally:
-            with self._lock:
+            with self._cond:
                 self._active.pop(proc.pid, None)
+                self._cond.notify_all()
             self._close_pipes(proc)
 
     def stop_all(self) -> None:
-        """Terminate all tracked process groups concurrently on plugin shutdown."""
-        with self._lock:
+        """Terminate all tracked and mid-spawn process groups concurrently without holding the lock."""
+        procs: dict[int, subprocess.Popen[bytes]] = {}
+        owned_pipes: list[subprocess.Popen[bytes]] = []
+
+        with self._cond:
             self._stopped = True
-            procs = list(self._active.values())
+            self._terminating += 1
 
-        if not procs:
-            return
+        try:
+            while True:
+                newly_discovered: list[subprocess.Popen[bytes]] = []
+                with self._cond:
+                    for pid, proc in list(self._active.items()):
+                        if pid not in procs:
+                            procs[pid] = proc
+                            newly_discovered.append(proc)
+                    while self._to_terminate:
+                        proc = self._to_terminate.pop()
+                        owned_pipes.append(proc)
+                        if proc.pid not in procs:
+                            procs[proc.pid] = proc
+                            newly_discovered.append(proc)
 
-        for proc in procs:
-            _signal_group(proc.pid, signal.SIGTERM)
+                    if not newly_discovered:
+                        if self._spawning == 0:
+                            break
+                        self._cond.wait()
+                        continue
 
-        deadline = time.monotonic() + max(0.0, self._kill_grace_s)
-        while time.monotonic() < deadline:
-            still_alive = False
-            for proc in procs:
-                proc.poll()
-                if proc.returncode is None or _group_alive(proc.pid):
-                    still_alive = True
-            if not still_alive:
-                return
-            time.sleep(0.02)
+                # Signal newly seen process groups immediately without holding self._cond.
+                for proc in newly_discovered:
+                    _signal_group(proc.pid, signal.SIGTERM)
 
-        for proc in procs:
-            if _group_alive(proc.pid) or proc.poll() is None:
-                _signal_group(proc.pid, signal.SIGKILL)
-        for proc in procs:
-            with contextlib.suppress(subprocess.TimeoutExpired, OSError):
-                proc.wait(timeout=1.0)
+            if procs:
+                deadline = time.monotonic() + max(0.0, self._kill_grace_s)
+                while time.monotonic() < deadline:
+                    still_alive = False
+                    for proc in procs.values():
+                        proc.poll()
+                        if proc.returncode is None or _group_alive(proc.pid):
+                            still_alive = True
+                    if not still_alive:
+                        break
+                    time.sleep(0.02)
+
+                for proc in procs.values():
+                    if _group_alive(proc.pid) or proc.poll() is None:
+                        _signal_group(proc.pid, signal.SIGKILL)
+                for proc in procs.values():
+                    with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                        proc.wait(timeout=1.0)
+
+            for proc in owned_pipes:
+                self._close_pipes(proc)
+        finally:
+            with self._cond:
+                self._terminating -= 1
+                self._cond.notify_all()
+                while self._terminating > 0:
+                    self._cond.wait()
 
     @staticmethod
     def _close_pipes(proc: subprocess.Popen[bytes]) -> None:

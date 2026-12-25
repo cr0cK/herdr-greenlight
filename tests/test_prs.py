@@ -6,8 +6,8 @@ import json
 from datetime import datetime, timezone
 
 from greenlight.prs import (
-    PR_LIST_QUERY,
     CheckSummary,
+    PrSnapshot,
     PullRequest,
     build_pr_graphql_args,
     build_search_query,
@@ -17,6 +17,8 @@ from greenlight.prs import (
     group_pull_requests,
     parse_graphql_response,
     parse_iso_timestamp,
+    snapshot_from_dict,
+    snapshot_to_dict,
     summarize_checks,
 )
 from greenlight.ui.tokens import LABEL_DARK_RGB, LABEL_LIGHT_RGB, ROLE_STYLES, label_style
@@ -247,6 +249,125 @@ def test_more_than_100_checks_uses_totals_and_never_false_green():
     assert short.total == 150 and short.passed == 148 and short.pending == 2
 
 
+def test_inconsistent_check_totals_never_produce_false_green():
+    # 100 successful nodes, totalCount=101, 102 successes in state totals -> must NOT be green.
+    green_nodes = [_check_run(f"job-{i}") for i in range(100)]
+    over = summarize_checks(
+        {
+            "totalCount": 101,
+            "checkRunCount": 101,
+            "statusContextCount": 0,
+            "checkRunCountsByState": [{"state": "SUCCESS", "count": 102}],
+            "statusContextCountsByState": [],
+            "nodes": green_nodes,
+        }
+    )
+    assert over.status == "pending"
+    assert over.total == 101
+    assert over.pending >= 1
+    assert over.passed + over.failed + over.pending + over.cancelled + over.skipped == over.total
+
+    # Sub-total mismatch: checkRunCount=100, statusContextCount=1, checkRunCountsByState=101, status=0.
+    sub_mismatch = summarize_checks(
+        {
+            "totalCount": 101,
+            "checkRunCount": 100,
+            "statusContextCount": 1,
+            "checkRunCountsByState": [{"state": "SUCCESS", "count": 101}],
+            "statusContextCountsByState": [],
+            "nodes": green_nodes,
+        }
+    )
+    assert sub_mismatch.status == "pending"
+    assert sub_mismatch.total == 101
+    assert sub_mismatch.pending >= 1
+
+    # checkRunCount + statusContextCount != totalCount -> unresolved checks pending.
+    bucket_mismatch = summarize_checks(
+        {
+            "totalCount": 102,
+            "checkRunCount": 100,
+            "statusContextCount": 0,
+            "checkRunCountsByState": [{"state": "SUCCESS", "count": 100}],
+            "statusContextCountsByState": [],
+            "nodes": green_nodes,
+        }
+    )
+    assert bucket_mismatch.status == "pending"
+    assert bucket_mismatch.total == 102
+    assert bucket_mismatch.pending == 2
+
+    # A failure in state totals is never hidden even when totals are inconsistent.
+    over_with_fail = summarize_checks(
+        {
+            "totalCount": 101,
+            "checkRunCountsByState": [{"state": "SUCCESS", "count": 101}, {"state": "FAILURE", "count": 1}],
+            "statusContextCountsByState": [],
+            "nodes": green_nodes,
+        }
+    )
+    assert over_with_fail.status == "failed"
+    assert over_with_fail.failed >= 1
+
+
+def test_snapshot_from_dict_rejects_malformed_types_without_raising():
+    # malformed cache fields (including unhashable checks.status=[]) return None cleanly.
+    base = snapshot_to_dict(
+        PrSnapshot(
+            viewer_login="avery",
+            author="@me",
+            exclude=(),
+            fetched_at=1000.0,
+            total_count=1,
+            prs=(
+                PullRequest(
+                    "avery",
+                    "reed",
+                    1,
+                    "Title",
+                    "https://github.com/avery/reed/pull/1",
+                    False,
+                    "2026-12-24T10:00:00Z",
+                    "avery",
+                    "h",
+                    "main",
+                    1,
+                    2,
+                    (),
+                    0,
+                    CheckSummary("passed", total=1, passed=1),
+                    "body",
+                ),
+            ),
+        )
+    )
+    assert snapshot_from_dict(base) is not None
+
+    bad_status_list = json.loads(json.dumps(base))
+    bad_status_list["prs"][0]["checks"]["status"] = []
+    assert snapshot_from_dict(bad_status_list) is None
+
+    bad_status_dict = json.loads(json.dumps(base))
+    bad_status_dict["prs"][0]["checks"]["status"] = {"x": 1}
+    assert snapshot_from_dict(bad_status_dict) is None
+
+    bad_bool_count = json.loads(json.dumps(base))
+    bad_bool_count["prs"][0]["checks"]["passed"] = True
+    assert snapshot_from_dict(bad_bool_count) is None
+
+    bad_failed_names = json.loads(json.dumps(base))
+    bad_failed_names["prs"][0]["checks"]["failed_names"] = "not-a-list"
+    assert snapshot_from_dict(bad_failed_names) is None
+
+    bad_title = json.loads(json.dumps(base))
+    bad_title["prs"][0]["title"] = ["not", "a", "str"]
+    assert snapshot_from_dict(bad_title) is None
+
+    bad_fetched = json.loads(json.dumps(base))
+    bad_fetched["fetched_at"] = float("nan")
+    assert snapshot_from_dict(bad_fetched) is None
+
+
 def test_failure_past_first_100_checks():
     green_nodes = [_check_run(f"job-{i}") for i in range(100)]
     res = summarize_checks(
@@ -468,12 +589,25 @@ def test_excluded_account_and_repository():
 
     argv = build_pr_graphql_args("avery", ("orbit", "acme/noisy"))
     assert argv[:5] == ["gh", "api", "graphql", "--hostname", "github.com"]
-    assert f"query={PR_LIST_QUERY}" in argv
     assert f"q={q}" in argv
+
+    # independently validate the submitted GraphQL query text, not against PR_LIST_QUERY.
+    query_args = [arg[len("query=") :] for arg in argv if arg.startswith("query=")]
+    assert len(query_args) == 1
+    submitted_query = query_args[0]
+    assert "query($q: String!)" in submitted_query
+    assert "search(query: $q, type: ISSUE, first: 30)" in submitted_query
+    assert "viewer {" in submitted_query
+    assert "commits(last: 1)" in submitted_query
+    assert "commits(first:" not in submitted_query
+    assert "contexts(first: 100)" in submitted_query
+    assert "checkRunCountsByState" in submitted_query
+    assert "statusContextCountsByState" in submitted_query
+    assert "labels(first: 6)" in submitted_query
     # Values travel strictly as variables, never inside the GraphQL query text.
-    assert "orbit" not in PR_LIST_QUERY
-    assert "acme/noisy" not in PR_LIST_QUERY
-    assert "avery" not in PR_LIST_QUERY
+    assert "orbit" not in submitted_query
+    assert "acme/noisy" not in submitted_query
+    assert "avery" not in submitted_query
 
 
 def test_gh_failure_messages_table():

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from greenlight.markdown import (
@@ -29,6 +29,7 @@ from greenlight.ui.tokens import (
     BACK_MIN_WIDTH,
     BAR_EMPTY_CHAR,
     BAR_FILLED_CHAR,
+    BULLET_CHAR,
     COMPACT_ACTION_GAP,
     COMPACT_MAX_WIDTH,
     DETAIL_BLOCK_GAP,
@@ -56,6 +57,7 @@ from greenlight.ui.tokens import (
     MIN_TAP_COLS,
     MIN_TAP_ROWS,
     MINUS_SIGN,
+    ORDERED_LIST_PUNCT,
     PR_ROW_HEIGHT,
     PRIMARY_BUTTON_ROWS,
     PRIMARY_BUTTON_WIDTH,
@@ -65,6 +67,8 @@ from greenlight.ui.tokens import (
     SELECTION_INACTIVE_CHAR,
     SIGN_WIDTH,
     STATUS_META,
+    TASK_CHECKED_MARKER,
+    TASK_UNCHECKED_MARKER,
     WIDE_BREAKPOINT,
     Style,
     label_style,
@@ -131,6 +135,7 @@ class Button:
     url: str = ""
     payload: Any = None
     target_id: str | None = None
+    scroll_key: str | None = None
 
     def _id(self) -> str:
         if self.target_id is not None:
@@ -423,6 +428,7 @@ class PullRequestItem:
     age: str
     labels: Sequence[Label] = ()
     total_labels: int = 0
+    scroll_key: str | None = None
     draft: bool = False
     selection: SelectionState = "off"
     action: str = "select_pr"
@@ -602,6 +608,7 @@ class Title:
     """Complete pull request title wrapped across as many lines as needed (MON §6)."""
 
     text: str
+    scroll_key: str | None = None
 
     def _lines(self, width: int) -> list[str]:
         usable = max(1, width - 2 * INSET_X)
@@ -680,6 +687,7 @@ class Metadata:
     deletions: int
     labels: Sequence[Label] = ()
     total_labels: int = 0
+    scroll_key: str | None = None
 
     def _state_lines(self, usable: int) -> list[list[tuple[str, Style]]]:
         muted = style_for("muted")
@@ -880,6 +888,7 @@ class Checks:
     failed_more: int = 0
     pending_checks: Sequence[CheckItem] = ()
     pending_more: int = 0
+    scroll_key: str | None = None
 
     def _has_details(self) -> bool:
         total = self.passed + self.failed + self.pending + self.cancelled + self.skipped
@@ -1007,50 +1016,61 @@ def _wrap_styled_spans(
     spans: Sequence[TextSpan],
     first_width: int,
     cont_width: int,
-) -> list[list[TextSpan]]:
-    """Word-wrap styled spans preserving explicit newlines, styles, and link URLs."""
+) -> list[tuple[list[TextSpan], int]]:
+    """Word-wrap styled spans preserving newlines, styles, links, and per-line character offsets."""
     first_w = max(1, first_width)
     cont_w = max(1, cont_width)
 
-    # Split spans into hard-break paragraphs first.
-    paragraphs: list[list[TextSpan]] = [[]]
+    # Split spans into hard-break paragraphs while tracking character offset from block start.
+    paragraphs: list[tuple[list[TextSpan], int]] = [([], 0)]
+    char_cursor = 0
     for span in spans:
         parts = sanitize(span.text, multiline=True).split("\n")
         for idx, part in enumerate(parts):
             if idx > 0:
-                paragraphs.append([])
+                char_cursor += 1
+                paragraphs.append(([], char_cursor))
             if part:
-                paragraphs[-1].append(TextSpan(part, span.variant, span.url))
+                paragraphs[-1][0].append(TextSpan(part, span.variant, span.url))
+                char_cursor += len(part)
 
-    lines: list[list[TextSpan]] = []
-    for para in paragraphs:
-        # Tokenize into word units separated by single spaces; adjacent non-space runs stay together.
-        words: list[list[TextSpan]] = []
+    lines: list[tuple[list[TextSpan], int]] = []
+    for para, para_start in paragraphs:
+        # Tokenize into `(word_spans, word_char_start)` units separated by single spaces.
+        words: list[tuple[list[TextSpan], int]] = []
         cur_word: list[TextSpan] = []
+        word_start = para_start
+        pos = para_start
         for span in para:
             chunks = span.text.split(" ")
             for idx, chunk in enumerate(chunks):
-                if idx > 0 and cur_word:
-                    words.append(cur_word)
-                    cur_word = []
+                if idx > 0:
+                    if cur_word:
+                        words.append((cur_word, word_start))
+                        cur_word = []
+                    pos += 1
                 if chunk:
+                    if not cur_word:
+                        word_start = pos
                     cur_word.append(TextSpan(chunk, span.variant, span.url))
+                    pos += len(chunk)
         if cur_word:
-            words.append(cur_word)
+            words.append((cur_word, word_start))
 
         if not words:
-            lines.append([])
+            lines.append(([], para_start))
             continue
 
         cur_line: list[TextSpan] = []
+        cur_line_start = words[0][1]
         cur_w = 0
         line_limit = first_w if not lines else cont_w
 
-        for word in words:
+        for word, w_start in words:
             word_w = sum(display_width(s.text) for s in word)
             if word_w > line_limit:
                 if cur_line:
-                    lines.append(cur_line)
+                    lines.append((cur_line, cur_line_start))
                     cur_line = []
                     cur_w = 0
                     line_limit = cont_w
@@ -1067,12 +1087,13 @@ def _wrap_styled_spans(
                     else:
                         clipped.append(TextSpan(truncate_visible(s.text, rem), s.variant, s.url))
                         rem = 0
-                lines.append(clipped)
+                lines.append((clipped, w_start))
                 line_limit = cont_w
                 continue
 
             if not cur_line:
                 cur_line = list(word)
+                cur_line_start = w_start
                 cur_w = word_w
             elif cur_w + 1 + word_w <= line_limit:
                 # Preserve styling and link continuity across spaces between adjacent same-styled words.
@@ -1087,123 +1108,250 @@ def _wrap_styled_spans(
                 cur_line.extend(word)
                 cur_w += 1 + word_w
             else:
-                lines.append(cur_line)
+                lines.append((cur_line, cur_line_start))
                 cur_line = list(word)
+                cur_line_start = w_start
                 cur_w = word_w
                 line_limit = cont_w
 
         if cur_line:
-            lines.append(cur_line)
-    return lines or [[]]
+            lines.append((cur_line, cur_line_start))
+    return lines or [([], 0)]
 
 
-def _to_text_spans(spans: Sequence[InlineSpan]) -> list[TextSpan]:
-    return [TextSpan(text=s.text, variant=s.variant, url=s.url) for s in spans]
+def _to_text_spans(spans: Sequence[InlineSpan], safe_urls: dict[str, str]) -> list[TextSpan]:
+    out: list[TextSpan] = []
+    for s in spans:
+        url = ""
+        if s.url:
+            cached = safe_urls.get(s.url)
+            if cached is None:
+                cached = sanitize(s.url, multiline=False)
+                safe_urls[s.url] = cached
+            url = cached
+        out.append(TextSpan(text=s.text, variant=s.variant, url=url))
+    return out
+
+
+_DescRow = tuple[int, str, Style, list[TextSpan]]
+_DescAnchor = tuple[str, int, int]
 
 
 @dataclass(frozen=True)
 class Description:
-    """Rendered Markdown pull request description (MON §6)."""
+    """Rendered Markdown pull request description with width-cached layout and visible-only drawing (MON §6)."""
 
     blocks: Sequence[MarkdownBlock]
+    scroll_key: str | None = None
+    _layout_cache: dict[int, tuple[list[_DescRow | None], list[_DescAnchor]]] = field(
+        default_factory=dict, init=False, repr=False, compare=False, hash=False
+    )
 
     def _layout_block(
         self,
         block: MarkdownBlock,
+        block_idx: int,
         usable: int,
-    ) -> list[tuple[int, str, Style, list[TextSpan]]]:
-        """Return rendered rows as `(indent, prefix, prefix_style, spans)`."""
+        safe_urls: dict[str, str],
+    ) -> tuple[list[_DescRow], list[_DescAnchor]]:
+        """Return rendered rows and logical `(kind, block_idx, char_offset)` anchors."""
         fg = style_for("fg")
         muted = style_for("muted")
         code_st = style_for("code")
 
         if isinstance(block, HeadingBlock):
-            wrapped = _wrap_styled_spans(_to_text_spans(block.spans), usable, usable)
-            return [(0, "", fg, line) for line in wrapped]
+            wrapped = _wrap_styled_spans(_to_text_spans(block.spans, safe_urls), usable, usable)
+            return (
+                [(0, "", fg, line) for line, _ in wrapped],
+                [("block", block_idx, off) for _, off in wrapped],
+            )
 
         if isinstance(block, ParagraphBlock):
-            wrapped = _wrap_styled_spans(_to_text_spans(block.spans), usable, usable)
-            return [(0, "", fg, line) for line in wrapped]
+            wrapped = _wrap_styled_spans(_to_text_spans(block.spans, safe_urls), usable, usable)
+            return (
+                [(0, "", fg, line) for line, _ in wrapped],
+                [("block", block_idx, off) for _, off in wrapped],
+            )
 
         if isinstance(block, ListItemBlock):
             depth = min(max(0, block.depth), MAX_LIST_DEPTH)
             indent = depth * LIST_INDENT_STEP
-            prefix = f"{block.marker} "
+            if block.kind == "task":
+                marker = TASK_CHECKED_MARKER if block.checked else TASK_UNCHECKED_MARKER
+            elif block.kind == "ordered":
+                marker = f"{block.number if block.number is not None else 1}{ORDERED_LIST_PUNCT}"
+            else:
+                marker = BULLET_CHAR
+            prefix = f"{marker} "
             prefix_w = display_width(prefix)
             first_w = max(1, usable - indent - prefix_w)
             cont_indent = min(usable - 1, indent + prefix_w)
             cont_w = max(1, usable - cont_indent)
-            wrapped = _wrap_styled_spans(_to_text_spans(block.spans), first_w, cont_w)
-            out: list[tuple[int, str, Style, list[TextSpan]]] = []
-            for idx, line in enumerate(wrapped):
+            wrapped = _wrap_styled_spans(_to_text_spans(block.spans, safe_urls), first_w, cont_w)
+            out: list[_DescRow] = []
+            anchors: list[_DescAnchor] = []
+            for idx, (line, off) in enumerate(wrapped):
                 if idx == 0:
                     out.append((indent, prefix, fg, line))
                 else:
                     out.append((cont_indent, "", fg, line))
-            return out
+                anchors.append(("block", block_idx, off))
+            return out, anchors
 
         if isinstance(block, QuoteBlock):
             inner_w = max(1, usable - QUOTE_PREFIX_WIDTH)
-            wrapped = _wrap_styled_spans(_to_text_spans(block.spans), inner_w, inner_w)
-            return [(0, f"{DIVIDER_CHAR} ", muted, line) for line in wrapped]
+            wrapped = _wrap_styled_spans(_to_text_spans(block.spans, safe_urls), inner_w, inner_w)
+            return (
+                [(0, f"{DIVIDER_CHAR} ", muted, line) for line, _ in wrapped],
+                [("block", block_idx, off) for _, off in wrapped],
+            )
 
         if isinstance(block, CodeBlock):
             out = []
-            for raw_line in block.lines or ("",):
+            anchors = []
+            for line_idx, raw_line in enumerate(block.lines or ("",)):
                 clean = sanitize(raw_line)
                 if display_width(clean) <= usable:
                     out.append((0, "", code_st, [TextSpan(clean, "code")]))
                 else:
                     out.append((0, "", code_st, [TextSpan(truncate_visible(clean, usable), "code")]))
-            return out
+                anchors.append(("block", block_idx, line_idx))
+            return out, anchors
 
         if isinstance(block, TableBlock):
             out = []
-            for raw_line in block.lines:
+            anchors = []
+            for line_idx, raw_line in enumerate(block.lines):
                 clean = sanitize(raw_line)
                 out.append((0, "", fg, [TextSpan(truncate_visible(clean, usable), "plain")]))
-            return out
+                anchors.append(("block", block_idx, line_idx))
+            return out, anchors
 
         if isinstance(block, RuleBlock):
-            return [(0, "", muted, [TextSpan(RULE_CHAR * usable, "rule")])]
+            return [(0, "", muted, [TextSpan(RULE_CHAR * usable, "rule")])], [("block", block_idx, 0)]
 
         if isinstance(block, TruncatedBlock):
             wrapped = _wrap_styled_spans([TextSpan(block.text, "quote")], usable, usable)
-            return [(0, "", muted, line) for line in wrapped]
+            return (
+                [(0, "", muted, line) for line, _ in wrapped],
+                [("block", block_idx, off) for _, off in wrapped],
+            )
 
-        return []
+        return [], []
 
-    def _all_rows(self, usable: int) -> list[tuple[int, str, Style, list[TextSpan]] | None]:
-        rows: list[tuple[int, str, Style, list[TextSpan]] | None] = [None] * DETAIL_BLOCK_GAP
+    def _layout_for_width(self, width: int) -> tuple[list[_DescRow | None], list[_DescAnchor]]:
+        usable = max(1, width - 2 * INSET_X)
+        cached = self._layout_cache.get(usable)
+        if cached is not None:
+            return cached
+
+        safe_urls: dict[str, str] = {}
+        rows: list[_DescRow | None] = [None] * DETAIL_BLOCK_GAP
+        anchors: list[_DescAnchor] = [("top", 0, idx) for idx in range(DETAIL_BLOCK_GAP)]
         prev_block: MarkdownBlock | None = None
-        for block in self.blocks:
+        for block_idx, block in enumerate(self.blocks):
             if prev_block is not None and not (
                 isinstance(prev_block, ListItemBlock) and isinstance(block, ListItemBlock)
             ):
                 rows.append(None)
-            rows.extend(self._layout_block(block, usable))
+                anchors.append(("gap", block_idx - 1, 0))
+            b_rows, b_anchors = self._layout_block(block, block_idx, usable, safe_urls)
+            rows.extend(b_rows)
+            anchors.extend(b_anchors)
             prev_block = block
-        rows.extend([None] * DETAIL_BLOCK_GAP)
-        return rows
+        for idx in range(DETAIL_BLOCK_GAP):
+            rows.append(None)
+            anchors.append(("bottom", 0, idx))
+
+        # Keep cache bounded to the most recent widths (narrow / wide / compact).
+        if len(self._layout_cache) >= 4:
+            self._layout_cache.clear()
+        result = (rows, anchors)
+        self._layout_cache[usable] = result
+        return result
+
+    def anchor_for_row(self, width: int, local_row: int) -> _DescAnchor:
+        """Return a width-independent logical position for `local_row`."""
+        _, anchors = self._layout_for_width(width)
+        if not anchors:
+            return ("top", 0, 0)
+        return anchors[max(0, min(local_row, len(anchors) - 1))]
+
+    def row_for_anchor(self, width: int, sub_anchor: Any) -> int:
+        """Map a logical anchor back to the matching rendered row at `width`."""
+        _, anchors = self._layout_for_width(width)
+        if not anchors or not isinstance(sub_anchor, tuple) or len(sub_anchor) != 3:
+            return 0
+        kind, blk, off = sub_anchor
+        if kind == "top":
+            return max(0, min(off, len(anchors) - 1))
+        if kind == "bottom":
+            return len(anchors) - 1
+        if kind == "gap":
+            for idx, entry_anchor in enumerate(anchors):
+                if entry_anchor == ("gap", blk, 0):
+                    return idx
+            last_of_blk = -1
+            for idx, entry_anchor in enumerate(anchors):
+                if entry_anchor[0] == "block" and entry_anchor[1] == blk:
+                    last_of_blk = idx
+            if last_of_blk >= 0:
+                return min(last_of_blk + 1, len(anchors) - 1)
+            return len(anchors) - 1
+        if kind == "block":
+            matched_rows = [
+                (idx, entry_anchor[2])
+                for idx, entry_anchor in enumerate(anchors)
+                if entry_anchor[0] == "block" and entry_anchor[1] == blk
+            ]
+            if matched_rows:
+                chosen = matched_rows[0][0]
+                for idx, row_off in matched_rows:
+                    if row_off <= off:
+                        chosen = idx
+                    else:
+                        break
+                return chosen
+            # Fallback if body shrank and `blk` no longer exists.
+            last_before = 0
+            for idx, entry_anchor in enumerate(anchors):
+                if entry_anchor[0] == "block" and entry_anchor[1] < blk:
+                    last_before = idx
+            return last_before
+        return 0
 
     def measure(self, width: int) -> int:
-        usable = max(1, width - 2 * INSET_X)
-        return len(self._all_rows(usable))
+        rows, _ = self._layout_for_width(width)
+        return len(rows)
 
-    def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
+    def draw_visible(
+        self,
+        grid: Grid,
+        dest_row: int,
+        col: int,
+        width: int,
+        start_row: int,
+        row_count: int,
+    ) -> int:
+        """Draw only the visible slice `[start_row, start_row + row_count)` directly onto `grid`."""
+        rows, _ = self._layout_for_width(width)
         usable = max(1, width - 2 * INSET_X)
-        rows = self._all_rows(usable)
-        limit = col + INSET_X + usable
-        link_seq = 0
-        for idx, entry in enumerate(rows):
+        limit = min(grid.cols, col + INSET_X + usable)
+        end_row = min(len(rows), start_row + max(0, row_count))
+        begin_row = max(0, start_row)
+
+        for idx in range(begin_row, end_row):
+            entry = rows[idx]
             if entry is None:
                 continue
-            y = row + idx
+            y = dest_row + (idx - start_row)
+            if y < 0 or y >= grid.rows:
+                continue
             indent, prefix, prefix_style, spans = entry
             x = col + INSET_X + indent
             if prefix and x < limit:
-                x += grid.put_text(y, x, prefix, style=prefix_style, max_width=limit - x)
-            # Group contiguous spans with the same URL on this line into one inline_link target.
+                x += grid._put_text_clean(y, x, prefix, style=prefix_style, max_width=limit - x)
+            # Group contiguous spans with the same sanitized URL on this line into one inline_link target.
             run_url = ""
             run_start = x
             for span in spans:
@@ -1213,7 +1361,7 @@ class Description:
                     if run_url and x > run_start:
                         grid.register_target(
                             HitTarget(
-                                id=f"link:{link_seq}:{run_url}",
+                                id=f"link:{idx}:{run_start}:{run_url}",
                                 row=y,
                                 col=run_start,
                                 rows=1,
@@ -1224,15 +1372,16 @@ class Description:
                                 kind="inline_link",
                             )
                         )
-                        link_seq += 1
                     run_url = span.url
                     run_start = x
-                written = grid.put_text(y, x, span.text, style=span.style(), link=span.url, max_width=limit - x)
+                written = grid._put_text_clean(
+                    y, x, span.text, style=span.style(), safe_link=span.url, max_width=limit - x
+                )
                 x += written
             if run_url and x > run_start:
                 grid.register_target(
                     HitTarget(
-                        id=f"link:{link_seq}:{run_url}",
+                        id=f"link:{idx}:{run_start}:{run_url}",
                         row=y,
                         col=run_start,
                         rows=1,
@@ -1243,28 +1392,59 @@ class Description:
                         kind="inline_link",
                     )
                 )
-                link_seq += 1
+        return len(rows)
+
+    def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
+        rows, _ = self._layout_for_width(width)
+        vis_start = max(0, -row)
+        vis_end = min(len(rows), grid.rows - row)
+        if vis_end > vis_start:
+            self.draw_visible(grid, row + vis_start, col, width, vis_start, vis_end - vis_start)
         return len(rows)
 
 
-def _anchor_for_offset(heights: Sequence[int], keys: Sequence[str | None], offset: int) -> ScrollAnchor:
+def _anchor_for_offset(
+    heights: Sequence[int],
+    keys: Sequence[str | None],
+    offset: int,
+    *,
+    children: Sequence[Component] = (),
+    width: int = 0,
+) -> ScrollAnchor:
     y = 0
     for idx, h in enumerate(heights):
         if offset < y + h:
+            local_row = offset - y
             key = keys[idx] if idx < len(keys) else None
-            return ScrollAnchor(child=idx, row=offset - y, rows=h, key=key)
+            sub: Any = None
+            if idx < len(children) and width > 0 and hasattr(children[idx], "anchor_for_row"):
+                sub = children[idx].anchor_for_row(width, local_row)
+            return ScrollAnchor(child=idx, row=local_row, rows=h, key=key, sub=sub)
         y += h
     return ScrollAnchor()
 
 
-def _offset_for_anchor(heights: Sequence[int], keys: Sequence[str | None], anchor: ScrollAnchor) -> int:
+def _offset_for_anchor(
+    heights: Sequence[int],
+    keys: Sequence[str | None],
+    anchor: ScrollAnchor,
+    *,
+    children: Sequence[Component] = (),
+    width: int = 0,
+) -> int:
     if anchor.key is not None and anchor.key in keys:
         idx = keys.index(anchor.key)
-        return sum(heights[:idx]) + anchor.row * heights[idx] // max(1, anchor.rows)
-    if anchor.child >= len(heights):
+    elif anchor.child < len(heights):
+        idx = anchor.child
+    else:
         return sum(heights)
+
+    if anchor.sub is not None and idx < len(children) and width > 0 and hasattr(children[idx], "row_for_anchor"):
+        local_row = children[idx].row_for_anchor(width, anchor.sub)
+        local_row = max(0, min(local_row, max(0, heights[idx] - 1)))
+        return sum(heights[:idx]) + local_row
     # A text that wraps otherwise keeps its place in proportion.
-    return sum(heights[: anchor.child]) + anchor.row * heights[anchor.child] // max(1, anchor.rows)
+    return sum(heights[:idx]) + anchor.row * heights[idx] // max(1, anchor.rows)
 
 
 class ScrollState:
@@ -1275,8 +1455,11 @@ class ScrollState:
         self.anchor: ScrollAnchor = ScrollAnchor()
         self._heights: tuple[int, ...] = ()
         self._keys: tuple[str | None, ...] = ()
+        self._children: tuple[Component, ...] = ()
+        self._width: int = 0
         self._viewport_rows: int = 0
-        self._pending_reveal: str | None = None
+        self._max_scroll: int = 0
+        self._pending_reveal: tuple[str, str | None] | None = None
 
     def step(self, delta: int, region: ViewportRegion | None) -> bool:
         return self.scroll_to(self.offset + delta, region)
@@ -1299,6 +1482,7 @@ class ScrollState:
         return region is not None and self.scroll_to(region.max_scroll, region)
 
     def scroll_to(self, target: int, region: ViewportRegion | None) -> bool:
+        self._pending_reveal = None
         if region is None:
             return False
         clamped = max(0, min(target, region.max_scroll))
@@ -1307,9 +1491,29 @@ class ScrollState:
         self._place(clamped)
         return True
 
-    def reveal(self, key: str) -> None:
-        """Bring the child identified by `key` into view on the next layout pass."""
-        self._pending_reveal = key
+    def _apply_reveal(self, target_key: str, include_above: str | None) -> bool:
+        if target_key not in self._keys:
+            return False
+        idx = self._keys.index(target_key)
+        top = sum(self._heights[:idx])
+        bottom = top + self._heights[idx]
+        reveal_top = top
+        if include_above is not None and include_above in self._keys:
+            inc_idx = self._keys.index(include_above)
+            inc_top = sum(self._heights[:inc_idx])
+            if inc_top < top and (self._viewport_rows <= 0 or bottom - inc_top <= self._viewport_rows):
+                reveal_top = inc_top
+
+        if reveal_top < self.offset:
+            self._place(max(0, min(reveal_top, self._max_scroll)))
+        elif self._viewport_rows > 0 and bottom > self.offset + self._viewport_rows:
+            self._place(max(0, min(bottom - self._viewport_rows, self._max_scroll)))
+        return True
+
+    def reveal(self, key: str, *, include_above: str | None = None) -> None:
+        """Bring `key` into view immediately against known bounds and again on the next layout pass."""
+        self._pending_reveal = (key, include_above)
+        self._apply_reveal(key, include_above)
 
     def is_key_below_viewport(self, key: str) -> bool:
         """Return True if child `key` lies below the currently visible rows."""
@@ -1327,39 +1531,39 @@ class ScrollState:
         *,
         keys: Sequence[str | None] | None = None,
         viewport_rows: int = 0,
+        children: Sequence[Component] = (),
+        width: int = 0,
     ) -> int:
         """Return the offset for this layout. Only a scroll, reveal, or clamp moves the anchor."""
         norm_keys = tuple(keys) if keys is not None else (None,) * len(heights)
+        norm_heights = tuple(heights)
         self._viewport_rows = max(0, viewport_rows)
-        if tuple(heights) != self._heights or norm_keys != self._keys:
-            self._heights = tuple(heights)
+        self._max_scroll = max(0, max_scroll)
+        self._children = tuple(children)
+        layout_changed = norm_heights != self._heights or norm_keys != self._keys or width != self._width
+        self._width = width
+        if layout_changed:
+            self._heights = norm_heights
             self._keys = norm_keys
-            self.offset = _offset_for_anchor(heights, norm_keys, self.anchor)
+            self.offset = _offset_for_anchor(norm_heights, norm_keys, self.anchor, children=self._children, width=width)
 
         if self._pending_reveal is not None:
-            target_key = self._pending_reveal
+            target_key, include_above = self._pending_reveal
             self._pending_reveal = None
-            if target_key in norm_keys:
-                idx = norm_keys.index(target_key)
-                top = sum(heights[:idx])
-                bottom = top + heights[idx]
-                if top < self.offset:
-                    # Include the heading directly above the very first pull request.
-                    new_off = 0 if idx == 1 and norm_keys[0] and norm_keys[0].startswith("heading:") else top
-                    self._place(max(0, min(new_off, max_scroll)))
-                elif viewport_rows > 0 and bottom > self.offset + viewport_rows:
-                    self._place(max(0, min(bottom - viewport_rows, max_scroll)))
+            self._apply_reveal(target_key, include_above)
 
-        if self.offset > max_scroll:
-            self._place(max_scroll)
+        if self.offset > self._max_scroll:
+            self._place(self._max_scroll)
         return self.offset
 
     def _place(self, offset: int) -> None:
         self.offset = offset
         if offset == 0:
-            self.anchor = ScrollAnchor(child=0, row=0, rows=1, key=None)
+            self.anchor = ScrollAnchor(child=0, row=0, rows=1, key=None, sub=None)
         else:
-            self.anchor = _anchor_for_offset(self._heights, self._keys, offset)
+            self.anchor = _anchor_for_offset(
+                self._heights, self._keys, offset, children=self._children, width=self._width
+            )
 
 
 @dataclass(frozen=True)
@@ -1371,11 +1575,10 @@ class Viewport:
     scroll: ScrollState | None = None
     region_id: str = "main"
 
-    def draw(self, grid: Grid, row: int, col: int, height: int, width: int) -> ViewportRegion:
+    def _layout(self, row: int, col: int, height: int, width: int) -> tuple[list[int], int, ViewportRegion]:
         if height <= 0 or width <= 0:
             region = ViewportRegion(self.region_id, row, col, max(0, height), max(0, width), 0, 0, 0)
-            grid.register_region(region)
-            return region
+            return [], 0, region
 
         heights = [child.measure(width) for child in self.children]
         keys = [getattr(child, "scroll_key", None) for child in self.children]
@@ -1383,17 +1586,16 @@ class Viewport:
         max_scroll = max(0, content_height - height)
 
         if self.scroll is not None:
-            scroll_pos = self.scroll.lay_out(heights, max_scroll, keys=keys, viewport_rows=height)
+            scroll_pos = self.scroll.lay_out(
+                heights,
+                max_scroll,
+                keys=keys,
+                viewport_rows=height,
+                children=self.children,
+                width=width,
+            )
         else:
             scroll_pos = max(0, min(self.offset, max_scroll))
-
-        if content_height > 0:
-            virtual = Grid(width, content_height)
-            y = 0
-            for child in self.children:
-                y += child.draw(virtual, y, 0, width)
-            visible_rows = min(height, content_height - scroll_pos)
-            grid.blit(virtual, row, col, src_row=scroll_pos, src_col=0, rows=visible_rows, cols=width)
 
         region = ViewportRegion(
             id=self.region_id,
@@ -1405,6 +1607,44 @@ class Viewport:
             scroll=scroll_pos,
             max_scroll=max_scroll,
         )
+        return heights, scroll_pos, region
+
+    def measure_region(self, row: int, col: int, height: int, width: int) -> ViewportRegion:
+        """Compute scroll state and ViewportRegion without drawing any cells."""
+        _, _, region = self._layout(row, col, height, width)
+        return region
+
+    def draw(self, grid: Grid, row: int, col: int, height: int, width: int) -> ViewportRegion:
+        heights, scroll_pos, region = self._layout(row, col, height, width)
+        if height <= 0 or width <= 0:
+            grid.register_region(region)
+            return region
+
+        view_end = scroll_pos + height
+        y = 0
+        for child, child_h in zip(self.children, heights, strict=True):
+            if child_h <= 0:
+                continue
+            child_end = y + child_h
+            if child_end <= scroll_pos:
+                y = child_end
+                continue
+            if y >= view_end:
+                break
+
+            vis_start = max(0, scroll_pos - y)
+            vis_end = min(child_h, view_end - y)
+            vis_count = vis_end - vis_start
+            dest_row = row + (y + vis_start - scroll_pos)
+
+            if hasattr(child, "draw_visible"):
+                child.draw_visible(grid, dest_row, col, width, vis_start, vis_count)
+            else:
+                child_grid = Grid(width, child_h)
+                child.draw(child_grid, 0, 0, width)
+                grid.blit(child_grid, dest_row, col, src_row=vis_start, src_col=0, rows=vis_count, cols=width)
+            y = child_end
+
         grid.register_region(region)
         return region
 
@@ -1416,6 +1656,14 @@ class Columns:
     left: Viewport
     right: Viewport
     focus: FocusSide = "list"
+
+    def measure_regions(self, row: int, col: int, height: int, width: int) -> tuple[ViewportRegion, ViewportRegion]:
+        left_width = width // 2
+        right_width = width - left_width
+        return (
+            self.left.measure_region(row, col, height, left_width),
+            self.right.measure_region(row, col + left_width, height, right_width),
+        )
 
     def draw(self, grid: Grid, row: int, col: int, height: int, width: int) -> None:
         left_width = width // 2
@@ -1467,6 +1715,33 @@ class Page:
     banner: Message | None = None
     footer: Message | None = None
 
+    def _body_geometry(self, cols: int, rows: int) -> tuple[int, int, int, int]:
+        body_top = HEADER_ROWS + HEADER_GAP
+        banner_h = 0
+        if self.banner is not None and body_top < rows:
+            banner_h = min(rows - body_top, self.banner.measure(cols))
+            body_top += banner_h
+        avail_rows = max(0, rows - body_top)
+        footer_h = min(avail_rows, self.footer.measure(cols)) if self.footer is not None else 0
+        body_height = max(0, avail_rows - footer_h)
+        return body_top, banner_h, body_height, footer_h
+
+    def measure_frame(self, cols: int, rows: int) -> FrameInfo:
+        """Compute layout mode, ScrollState reconciliation, and regions without drawing cells."""
+        layout = layout_for(cols, rows)
+        if layout == "too_small":
+            return FrameInfo(layout="too_small", regions=())
+
+        body_top, _, body_height, _ = self._body_geometry(cols, rows)
+        if layout == "wide" and self.wide is not None:
+            left_reg, right_reg = self.wide.measure_regions(body_top, 0, body_height, cols)
+            return FrameInfo(layout=layout, regions=(left_reg, right_reg))
+        viewport = self.narrow if self.narrow is not None else self.body
+        if viewport is not None:
+            reg = viewport.measure_region(body_top, 0, body_height, cols)
+            return FrameInfo(layout=layout, regions=(reg,))
+        return FrameInfo(layout=layout, regions=())
+
     def render(self, grid: Grid) -> FrameInfo:
         layout = layout_for(grid.cols, grid.rows)
         if layout == "too_small":
@@ -1478,16 +1753,9 @@ class Page:
             return FrameInfo(layout="too_small", regions=())
 
         self.header.draw(grid, grid.cols)
-        body_top = HEADER_ROWS + HEADER_GAP
-        if self.banner is not None and body_top < grid.rows:
-            banner_h = min(grid.rows - body_top, self.banner.measure(grid.cols))
-            if banner_h > 0:
-                self.banner.draw(grid, body_top, 0, grid.cols)
-                body_top += banner_h
-
-        avail_rows = max(0, grid.rows - body_top)
-        footer_h = min(avail_rows, self.footer.measure(grid.cols)) if self.footer is not None else 0
-        body_height = max(0, avail_rows - footer_h)
+        body_top, banner_h, body_height, footer_h = self._body_geometry(grid.cols, grid.rows)
+        if self.banner is not None and banner_h > 0:
+            self.banner.draw(grid, HEADER_ROWS + HEADER_GAP, 0, grid.cols)
 
         if layout == "wide" and self.wide is not None:
             self.wide.draw(grid, body_top, 0, body_height, grid.cols)

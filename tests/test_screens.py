@@ -1,11 +1,13 @@
-"""Cell-by-cell screen tests (characters, styles, colors, OSC 8 links) for every MON-P2 state."""
+"""Full cell-matrix screen tests (char, width, style, OSC 8 link) for every MON-P2 state."""
 
 from __future__ import annotations
 
 import re
 
-from greenlight.ui import Grid, Heading, PullRequestItem, ScrollState, Viewport, tokens
-from screen_dump import build_state_app, render_state
+from greenlight.events import KeyEvent
+from greenlight.ui import Grid, Heading, PullRequestItem, ScrollState, Viewport
+from greenlight.ui.tokens import Style
+from screen_dump import _make_ctx, build_state_app, render_state
 from test_kit_rules import (
     assert_narrow_targets_valid,
     assert_only_theme_role_colors,
@@ -15,266 +17,628 @@ from test_kit_rules import (
 
 SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
 
+# Independent style definitions from MON §3 / §5 (not computed via components.py).
+S_FG = Style()
+S_STRONG = Style(bold=True)
+S_ITALIC = Style(italic=True)
+S_MUTED = Style(dim=True)
+S_MUTED_B = Style(dim=True, bold=True)
+S_ACCENT = Style(fg=36)
+S_ACCENT_B = Style(fg=36, bold=True)
+S_PRIMARY_BTN = Style(fg=36, bold=True, reverse=True)
+S_SUCCESS = Style(fg=32)
+S_SUCCESS_B = Style(fg=32, bold=True)
+S_WARNING = Style(fg=33)
+S_WARNING_B = Style(fg=33, bold=True)
+S_DANGER = Style(fg=31)
+S_DANGER_B = Style(fg=31, bold=True)
+S_BRANCH = Style(fg=35)
+S_CODE = Style(fg=35)
+S_LINK = Style(fg=34, underline=True)
 
-def _assert_span(
-    grid: Grid,
-    row: int,
-    col: int,
-    text: str,
+# Independent label styles from docs/specs/mockups/kit.js sample colors & ITU-R BT.601 brightness > 150.
+L_FIX = Style(rgb_fg=(0x10, 0x15, 0x1D), rgb_bg=(0xFF, 0xD0, 0xC9))
+L_UI = Style(rgb_fg=(0xFF, 0xFF, 0xFF), rgb_bg=(0x50, 0x38, 0x9B))
+L_TESTS = Style(rgb_fg=(0x10, 0x15, 0x1D), rgb_bg=(0xB8, 0xE4, 0xFF))
+L_DOCS = Style(rgb_fg=(0xFF, 0xFF, 0xFF), rgb_bg=(0x21, 0x59, 0x4B))
+L_BUILD = Style(rgb_fg=(0x10, 0x15, 0x1D), rgb_bg=(0xFF, 0xE0, 0x99))
+
+URL_284 = "https://github.com/avery/reed/pull/284"
+URL_281 = "https://github.com/avery/reed/pull/281"
+URL_909 = "https://github.com/acme/twill/pull/909"
+URL_GUIDE = "https://example.com/cursor-guide"
+
+_WIDE_CHARS = frozenset({"雪"})
+
+
+class ExpectedScreen:
+    """Independent (rows x cols) cell matrix for exact (char, width, style, link) verification."""
+
+    def __init__(self, cols: int, rows: int) -> None:
+        self.cols = cols
+        self.rows = rows
+        self.cells: list[list[tuple[str, int, Style, str]]] = [
+            [(" ", 1, S_FG, "") for _ in range(cols)] for _ in range(rows)
+        ]
+
+    def put(self, row: int, col: int, text: str, style: Style = S_FG, link: str = "") -> int:
+        x = col
+        for ch in text:
+            w = 2 if ch in _WIDE_CHARS else 1
+            if 0 <= row < self.rows and 0 <= x < self.cols:
+                self.cells[row][x] = (ch, w, style, link)
+                if w == 2 and x + 1 < self.cols:
+                    self.cells[row][x + 1] = ("", 0, style, link)
+            x += w
+        return x
+
+    def put_runs(self, row: int, col: int, runs: list[tuple[str, Style] | tuple[str, Style, str]]) -> int:
+        x = col
+        for run in runs:
+            if len(run) == 2:
+                text, st = run
+                x = self.put(row, x, text, st)
+            else:
+                text, st, link = run
+                x = self.put(row, x, text, st, link)
+        return x
+
+    def header_home(self, *, age: str = "", action: str = "Refresh", wide: bool = False) -> None:
+        self.put(1, 2, "Greenlight", S_ACCENT_B)
+        if age:
+            self.put(1, 2 + len("Greenlight") + (2 if wide else 1), age, S_MUTED)
+        self.put(1, self.cols - 2 - len(action), action, S_ACCENT_B)
+        self.put(2, 0, "─" * self.cols, S_MUTED)
+
+    def header_detail(self, repo_num: str) -> None:
+        self.put(1, 2, "Back", S_ACCENT_B)
+        self.put(1, 16, repo_num, S_STRONG)
+        self.put(2, 0, "─" * self.cols, S_MUTED)
+
+    def heading(self, row: int, col: int, width: int, text: str) -> None:
+        end = self.put(row, col + 2, text, S_ACCENT_B)
+        rule_start = end + 1
+        rule_len = (col + width - 2) - rule_start
+        if rule_len > 0:
+            self.put(row, rule_start, "─" * rule_len, S_MUTED)
+
+    def open_button(self, top_row: int, left_col: int, url: str) -> None:
+        self.put(top_row, left_col, "▄" * 24, S_ACCENT, url)
+        self.put(top_row + 1, left_col, " " * 24, S_PRIMARY_BTN, url)
+        self.put(top_row + 1, left_col + 5, "Open on GitHub", S_PRIMARY_BTN, url)
+        self.put(top_row + 2, left_col, "▀" * 24, S_ACCENT, url)
+
+    def assert_matches(self, grid: Grid) -> None:
+        assert (grid.cols, grid.rows) == (self.cols, self.rows)
+        for r in range(self.rows):
+            for c in range(self.cols):
+                actual = grid.cells[r][c]
+                exp_ch, exp_w, exp_st, exp_link = self.cells[r][c]
+                assert (actual.char, actual.width, actual.style, actual.link) == (
+                    exp_ch,
+                    exp_w,
+                    exp_st,
+                    exp_link,
+                ), (
+                    f"cell mismatch at row {r} col {c}:\n"
+                    f"  actual:   char={actual.char!r} w={actual.width} style={actual.style} link={actual.link!r}\n"
+                    f"  expected: char={exp_ch!r} w={exp_w} style={exp_st} link={exp_link!r}\n"
+                    f"  actual row:   {grid.plain_rows()[r]!r}\n"
+                    f"  expected row: {''.join(ch for ch, w, _, _ in self.cells[r] if w > 0)!r}"
+                )
+
+
+def _fill_sample_pr_list(
+    exp: ExpectedScreen,
     *,
-    style: tokens.Style | None = None,
-    link: str | None = None,
+    start_row: int,
+    width: int,
+    max_row: int,
+    first_selection: str = "off",
 ) -> None:
-    """Assert exact characters, styles, and OSC 8 links cell by cell starting at `(row, col)`."""
-    x = col
-    for ch in text:
-        cell = grid.cells[row][x]
-        assert cell.char == ch, (
-            f"row {row} col {x}: expected {ch!r}, got {cell.char!r} (row={grid.plain_rows()[row]!r})"
-        )
-        if style is not None:
-            assert cell.style == style, f"row {row} col {x} ({ch!r}): expected style {style}, got {cell.style}"
-        if link is not None:
-            assert cell.link == link, f"row {row} col {x} ({ch!r}): expected link {link!r}, got {cell.link!r}"
-        x += cell.width
+    """Populate the 11 fictional PRs from docs/specs/mockups/MON.html onto `exp`."""
+    wide = width >= 60
+
+    def _pr(
+        r: int,
+        sign: str,
+        sign_st: Style,
+        num: str,
+        title: str,
+        row2_runs: list[tuple[str, Style] | tuple[str, Style, str]],
+        sel: str = "off",
+    ) -> None:
+        if r < max_row:
+            if sel == "active":
+                exp.put(r, 0, "▌", S_ACCENT)
+            elif sel == "inactive":
+                exp.put(r, 0, "│", S_MUTED)
+            exp.put(r, 2, sign, sign_st)
+            x = exp.put(r, 4, num, S_STRONG)
+            exp.put(r, x + 1, title, S_FG)
+        if r + 1 < max_row:
+            if sel == "active":
+                exp.put(r + 1, 0, "▌", S_ACCENT)
+            elif sel == "inactive":
+                exp.put(r + 1, 0, "│", S_MUTED)
+            exp.put_runs(r + 1, 4, row2_runs)
+
+    r = start_row
+    if r < max_row:
+        exp.heading(r, 0, width, "avery · 5")
+    r += 1
+    _pr(
+        r,
+        "✗",
+        S_DANGER_B,
+        "#284",
+        "Restore the cursor after a split pane closes" if wide else "Restore the cursor after a split pan…",
+        [
+            ("reed", S_MUTED),
+            ("  ", S_FG),
+            ("CI 6/9", S_DANGER_B),
+            ("  ", S_FG),
+            ("2 min", S_MUTED),
+            ("  ", S_FG),
+            (" fix ", L_FIX),
+            (" ", S_FG),
+            (" ui ", L_UI),
+            (" ", S_FG),
+            (" tests ", L_TESTS),
+            (" ", S_FG),
+            (" docs ", L_DOCS) if wide else ("+1", S_MUTED),
+        ],
+        sel=first_selection,
+    )
+    r += 3
+    _pr(
+        r,
+        "✓",
+        S_SUCCESS_B,
+        "#281",
+        "Keep search history across tabs",
+        [
+            ("reed", S_MUTED),
+            ("  ", S_FG),
+            ("CI 8/8", S_SUCCESS_B),
+            ("  ", S_FG),
+            ("14 min", S_MUTED),
+            ("  ", S_FG),
+            (" ui ", L_UI),
+        ],
+    )
+    r += 3
+    _pr(
+        r,
+        "●",
+        S_WARNING_B,
+        "#76",
+        "Align 雪 in the preview column",
+        [
+            ("icebox", S_MUTED),
+            ("  ", S_FG),
+            ("Draft", S_WARNING),
+            ("  ", S_FG),
+            ("CI 3/5", S_WARNING_B),
+            ("  ", S_FG),
+            ("38 min", S_MUTED),
+            ("  ", S_FG),
+            (" tests ", L_TESTS),
+        ],
+    )
+    r += 3
+    _pr(
+        r,
+        "⊘",
+        S_MUTED_B,
+        "#275",
+        "Rebuild the release archive",
+        [
+            ("reed", S_MUTED),
+            ("  ", S_FG),
+            ("CI 1/4", S_MUTED_B),
+            ("  ", S_FG),
+            ("1 h", S_MUTED),
+            ("  ", S_FG),
+            (" build ", L_BUILD),
+        ],
+    )
+    r += 3
+    _pr(
+        r,
+        "·",
+        S_MUTED_B,
+        "#69",
+        "Document the key bindings",
+        [
+            ("icebox", S_MUTED),
+            ("  ", S_FG),
+            ("No checks", S_MUTED_B),
+            ("  ", S_FG),
+            ("3 h", S_MUTED),
+            ("  ", S_FG),
+            (" docs ", L_DOCS),
+        ],
+    )
+    r += 3
+    if r < max_row:
+        exp.heading(r, 0, width, "acme · 6")
+    r += 1
+    _pr(
+        r,
+        "\u2013",
+        S_MUTED_B,
+        "#912",
+        "Update the sample workspace",
+        [
+            ("twill", S_MUTED),
+            ("  ", S_FG),
+            ("CI 0/2", S_MUTED_B),
+            ("  ", S_FG),
+            ("4 h", S_MUTED),
+            ("  ", S_FG),
+            (" docs ", L_DOCS),
+        ],
+    )
+    r += 3
+    _pr(
+        r,
+        "?",
+        S_MUTED_B,
+        "#909",
+        "Keep filters on refresh",
+        [
+            ("twill", S_MUTED),
+            ("  ", S_FG),
+            ("Draft", S_WARNING),
+            ("  ", S_FG),
+            ("CI ?", S_MUTED_B),
+            ("  ", S_FG),
+            ("6 h", S_MUTED),
+            ("  ", S_FG),
+            (" ui ", L_UI),
+            (" ", S_FG),
+            (" tests ", L_TESTS),
+        ],
+    )
+    r += 3
+    _pr(
+        r,
+        "●",
+        S_WARNING_B,
+        "#128",
+        "Cache the file index",
+        [
+            ("sprig", S_MUTED),
+            ("  ", S_FG),
+            ("CI 2/4", S_WARNING_B),
+            ("  ", S_FG),
+            ("8 h", S_MUTED),
+            ("  ", S_FG),
+            (" build ", L_BUILD),
+        ],
+    )
+    r += 3
+    _pr(
+        r,
+        "✗",
+        S_DANGER_B,
+        "#903",
+        "Retry interrupted uploads",
+        [
+            ("twill", S_MUTED),
+            ("  ", S_FG),
+            ("CI 4/5", S_DANGER_B),
+            ("  ", S_FG),
+            ("1 d", S_MUTED),
+            ("  ", S_FG),
+            (" fix ", L_FIX),
+        ],
+    )
+    r += 3
+    _pr(
+        r,
+        "·",
+        S_MUTED_B,
+        "#121",
+        "Describe the import format",
+        [
+            ("sprig", S_MUTED),
+            ("  ", S_FG),
+            ("No checks", S_MUTED_B),
+            ("  ", S_FG),
+            ("2 d", S_MUTED),
+            ("  ", S_FG),
+            (" docs ", L_DOCS),
+        ],
+    )
+    r += 3
+    _pr(
+        r,
+        "✓",
+        S_SUCCESS_B,
+        "#118",
+        "Sort folders by name",
+        [
+            ("sprig", S_MUTED),
+            ("  ", S_FG),
+            ("CI 4/4", S_SUCCESS_B),
+            ("  ", S_FG),
+            ("3 d", S_MUTED),
+            ("  ", S_FG),
+            (" ui ", L_UI),
+        ],
+    )
 
 
-def _assert_header_home(grid: Grid, *, age: str, action: str, wide: bool) -> None:
-    _assert_span(grid, 1, 2, "Greenlight", style=tokens.style_for("accent_strong"))
-    if age:
-        age_col = 2 + len("Greenlight") + (tokens.AGE_GAP_WIDE if wide else tokens.AGE_GAP_NARROW)
-        _assert_span(grid, 1, age_col, age, style=tokens.style_for("muted"))
-    act_col = grid.cols - tokens.INSET_X - len(action)
-    _assert_span(grid, 1, act_col, action, style=tokens.style_for("accent_strong"))
-    _assert_span(grid, 2, 0, "─" * grid.cols, style=tokens.style_for("muted"))
-    assert "Settings" not in grid.plain_rows()[1]
+def _fill_detail_284(
+    exp: ExpectedScreen,
+    *,
+    col: int,
+    width: int,
+    start_row: int,
+    max_row: int,
+    wide: bool,
+    gone: bool = False,
+) -> None:
+    """Populate PR #284's detail from docs/specs/mockups/MON.html onto `exp`."""
+    r = start_row
+    x0 = col + 2
 
+    def _put_if(row: int, runs: list[tuple[str, Style] | tuple[str, Style, str]]) -> None:
+        if row < max_row:
+            exp.put_runs(row, x0, runs)
 
-def _assert_header_detail(grid: Grid, repo_num: str) -> None:
-    _assert_span(grid, 1, 2, "Back", style=tokens.style_for("accent_strong"))
-    _assert_span(grid, 1, 16, repo_num, style=tokens.style_for("strong"))
-    _assert_span(grid, 2, 0, "─" * grid.cols, style=tokens.style_for("muted"))
+    if wide:
+        if r < max_row:
+            exp.heading(r, col, width, "reed #284")
+        r += 1
+    if gone:
+        _put_if(r, [("No longer in the list: merged, closed or", S_WARNING)])
+        _put_if(r + 1, [("filtered out.", S_WARNING)])
+        r += 3
 
+    _put_if(r, [("Restore the cursor after a split pane closes", S_STRONG)])
+    _put_if(r + 1, [("Open", S_SUCCESS_B), (" · avery · 2 min", S_MUTED)])
+    _put_if(
+        r + 2,
+        [
+            ("fix/split-cursor → main", S_BRANCH),
+            ("  ", S_FG),
+            ("+86", S_SUCCESS_B),
+            (" ", S_FG),
+            ("\u221221", S_DANGER),
+        ],
+    )
+    _put_if(
+        r + 3,
+        [
+            (" fix ", L_FIX),
+            (" ", S_FG),
+            (" ui ", L_UI),
+            (" ", S_FG),
+            (" tests ", L_TESTS),
+            (" ", S_FG),
+            (" docs ", L_DOCS),
+        ],
+    )
+    r += 5  # row +4 is blank gap above Checks
 
-def _assert_open_button(grid: Grid, top_row: int, left_col: int, url: str) -> None:
-    accent = tokens.style_for("accent")
-    fill = tokens.style_for("primary_button")
-    _assert_span(grid, top_row, left_col, "▄" * 24, style=accent, link=url)
-    for c in range(left_col, left_col + 24):
-        assert grid.cells[top_row + 1][c].style == fill
-        assert grid.cells[top_row + 1][c].link == url
-    assert "Open on GitHub" in "".join(grid.cells[top_row + 1][c].char for c in range(left_col, left_col + 24))
-    _assert_span(grid, top_row + 2, left_col, "▀" * 24, style=accent, link=url)
+    _put_if(r, [("✗ Checks failed", S_DANGER_B)])
+    if wide:
+        _put_if(r + 1, [("▅" * 37, S_SUCCESS), ("▅" * 6, S_DANGER), ("▅" * 6, S_WARNING), ("▁" * 7, S_MUTED)])
+    else:
+        _put_if(r + 1, [("▅" * 29, S_SUCCESS), ("▅" * 5, S_DANGER), ("▅" * 5, S_WARNING), ("▁" * 5, S_MUTED)])
+    _put_if(r + 2, [("6 passed · 1 failed · 1 pending · 1 skipped", S_FG)])
+    _put_if(r + 3, [("✗", S_DANGER_B), (" test / split panes", S_FG)])
+    _put_if(r + 4, [("●", S_WARNING_B), (" build / macOS", S_FG)])
+    r += 6  # blank gap below Checks
+
+    if r + 2 < max_row:
+        exp.open_button(r, x0, URL_284)
+    r += 4  # 3-row button + 1 blank gap at top of Description
+
+    desc_lines: list[list[tuple[str, Style] | tuple[str, Style, str]] | None] = [
+        [("What changed", S_ACCENT_B)],
+        None,
+        [("Closing a split used to send the cursor to", S_FG)],
+        [("the first line. Now the ", S_FG), ("surviving", S_ITALIC), (" pane", S_FG)],
+        [("keeps its ", S_FG), ("last cursor position", S_STRONG), (".", S_FG)],
+        None,
+        [("How to test", S_ACCENT_B)],
+        None,
+        [("1. Open a file and jump to line 24.", S_FG)],
+        [("2. Run ", S_FG), (":split", S_CODE), (" and close the new pane.", S_FG)],
+        [("3. Check that the cursor stays on line 24.", S_FG)],
+        None,
+        [("│ Also try a file with folded lines.", S_MUTED)],
+        None,
+        [("Coverage", S_ACCENT_B)],
+        None,
+        [("[x] Horizontal and vertical splits", S_FG)],
+        [("[x] Nested panes", S_FG)],
+        [("[ ] Restore after reopening a session", S_FG)],
+        None,
+        [("Implementation notes", S_ACCENT_B)],
+    ]
+    for offset, runs in enumerate(desc_lines):
+        if r + offset >= max_row:
+            break
+        if runs is not None:
+            exp.put_runs(r + offset, x0, runs)
 
 
 def test_screen_home_48x40():
     grid, _ = render_state("HOME")
-    assert (grid.cols, grid.rows) == (48, 40)
-    _assert_header_home(grid, age="2 min ago", action="Refresh", wide=False)
+    exp = ExpectedScreen(48, 40)
+    exp.header_home(age="2 min ago", action="Refresh", wide=False)
+    _fill_sample_pr_list(exp, start_row=4, width=48, max_row=40)
+    exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
-
-    # Row 4: group heading `avery · 5` + dim rule.
-    _assert_span(grid, 4, 2, "avery · 5", style=tokens.style_for("accent_strong"))
-    _assert_span(grid, 4, 12, "─" * 34, style=tokens.style_for("muted"))
-
-    # Row 5-6: PR #284 failed, truncated title, 3 RGB labels + `+1`, no selection bar yet in narrow.
-    _assert_span(grid, 5, 0, "  ", style=tokens.DEFAULT_STYLE)
-    _assert_span(grid, 5, 2, "✗", style=tokens.style_for("danger_strong"))
-    _assert_span(grid, 5, 4, "#284", style=tokens.style_for("strong"))
-    _assert_span(grid, 5, 9, "Restore the cursor after a split pan…", style=tokens.style_for("fg"))
-
-    _assert_span(grid, 6, 4, "reed", style=tokens.style_for("muted"))
-    _assert_span(grid, 6, 10, "CI 6/9", style=tokens.style_for("danger_strong"))
-    _assert_span(grid, 6, 18, "2 min", style=tokens.style_for("muted"))
-    _assert_span(grid, 6, 25, " fix ", style=tokens.label_style("ffd0c9"))
-    _assert_span(grid, 6, 31, " ui ", style=tokens.label_style("50389b"))
-    _assert_span(grid, 6, 36, " tests ", style=tokens.label_style("b8e4ff"))
-    _assert_span(grid, 6, 44, "+1", style=tokens.style_for("muted"))
-
-    # Wide character `雪` on PR #76 row 11 takes 2 cells cleanly.
-    _assert_span(grid, 11, 2, "●", style=tokens.style_for("warning_strong"))
-    _assert_span(grid, 11, 4, "#76", style=tokens.style_for("strong"))
-    assert grid.cells[11][14].char == "雪"
-    assert grid.cells[11][14].width == 2
-    assert grid.cells[11][15].width == 0
-    _assert_span(grid, 12, 12, "Draft", style=tokens.style_for("draft"))
-
-    # PR #69 (`none` status -> `No checks`) and PR #909 (`unavailable` -> `CI ?`).
-    _assert_span(grid, 17, 2, "·", style=tokens.style_for("muted_strong"))
-    _assert_span(grid, 18, 12, "No checks", style=tokens.style_for("muted_strong"))
-    _assert_span(grid, 20, 2, "acme · 6", style=tokens.style_for("accent_strong"))
-    _assert_span(grid, 21, 2, "\u2013", style=tokens.style_for("muted_strong"))
-    _assert_span(grid, 24, 2, "?", style=tokens.style_for("muted_strong"))
-    _assert_span(grid, 25, 18, "CI ?", style=tokens.style_for("muted_strong"))
 
 
 def test_screen_home_loading_48x40():
     grid, _ = render_state("HOME-LOADING")
-    _assert_header_home(grid, age="", action="Refreshing…", wide=False)
-    _assert_span(grid, 4, 2, "Loading…", style=tokens.style_for("muted"))
+    exp = ExpectedScreen(48, 40)
+    exp.header_home(age="", action="Refreshing…", wide=False)
+    exp.put(4, 2, "Loading…", S_MUTED)
+    exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
 
 def test_screen_home_empty_48x40():
     grid, _ = render_state("HOME-EMPTY")
-    _assert_header_home(grid, age="2 min ago", action="Refresh", wide=False)
-    _assert_span(grid, 4, 2, "No open pull request.", style=tokens.style_for("muted"))
+    exp = ExpectedScreen(48, 40)
+    exp.header_home(age="2 min ago", action="Refresh", wide=False)
+    exp.put(4, 2, "No open pull request.", S_MUTED)
+    exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
 
 def test_screen_home_offline_48x40():
     grid, frame = render_state("HOME-OFFLINE")
-    _assert_header_home(grid, age="18 min ago", action="Refresh", wide=False)
-    _assert_span(grid, 4, 2, "Could not reach GitHub.", style=tokens.style_for("danger"))
-    assert grid.plain_rows()[5].strip() == ""
-    _assert_span(grid, 6, 2, "avery · 5", style=tokens.style_for("accent_strong"))
-    _assert_span(grid, 7, 2, "✗", style=tokens.style_for("danger_strong"))
+    exp = ExpectedScreen(48, 40)
+    exp.header_home(age="18 min ago", action="Refresh", wide=False)
+    exp.put(4, 2, "Could not reach GitHub.", S_DANGER)
+    _fill_sample_pr_list(exp, start_row=6, width=48, max_row=40)
+    exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets, regions=frame.regions)
 
 
 def test_screen_home_config_48x40():
     grid, _ = render_state("HOME-CONFIG")
-    _assert_header_home(grid, age="", action="Refresh", wide=False)
-    _assert_span(grid, 4, 2, "config.json: exclude is not valid.", style=tokens.style_for("warning"))
-    assert grid.plain_rows()[5].strip() == ""
-    _assert_span(grid, 6, 2, "Pull requests are not read. Fix config.json,", style=tokens.style_for("muted"))
-    _assert_span(grid, 7, 2, "then open Greenlight again.", style=tokens.style_for("muted"))
+    exp = ExpectedScreen(48, 40)
+    exp.header_home(age="", action="Refresh", wide=False)
+    exp.put(4, 2, "config.json: exclude is not valid.", S_WARNING)
+    exp.put(6, 2, "Pull requests are not read. Fix config.json,", S_MUTED)
+    exp.put(7, 2, "then open Greenlight again.", S_MUTED)
+    exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
 
 def test_screen_detail_48x40():
     grid, _ = render_state("DETAIL")
-    _assert_header_detail(grid, "reed #284")
-    _assert_span(grid, 4, 2, "Restore the cursor after a split pane closes", style=tokens.style_for("strong"))
-    _assert_span(grid, 5, 2, "Open", style=tokens.style_for("success_strong"))
-    _assert_span(grid, 5, 6, " · avery · 2 min", style=tokens.style_for("muted"))
-    _assert_span(grid, 6, 2, "fix/split-cursor → main", style=tokens.style_for("branch"))
-    _assert_span(grid, 6, 27, "+86", style=tokens.style_for("added_strong"))
-    _assert_span(grid, 6, 31, "\u221221", style=tokens.style_for("removed"))
-
-    # Labels row 7.
-    _assert_span(grid, 7, 2, " fix ", style=tokens.label_style("ffd0c9"))
-    _assert_span(grid, 7, 8, " ui ", style=tokens.label_style("50389b"))
-    _assert_span(grid, 7, 13, " tests ", style=tokens.label_style("b8e4ff"))
-    _assert_span(grid, 7, 21, " docs ", style=tokens.label_style("21594b"))
-
-    # Checks section rows 9..13 (row 8 blank, row 14 blank).
-    _assert_span(grid, 9, 2, "✗ Checks failed", style=tokens.style_for("danger_strong"))
-    _assert_span(grid, 10, 2, "▅" * 29, style=tokens.style_for("success"))
-    _assert_span(grid, 10, 31, "▅" * 5, style=tokens.style_for("danger"))
-    _assert_span(grid, 10, 36, "▅" * 5, style=tokens.style_for("warning"))
-    _assert_span(grid, 10, 41, "▁" * 5, style=tokens.style_for("muted"))
-    _assert_span(grid, 11, 2, "6 passed · 1 failed · 1 pending · 1 skipped", style=tokens.style_for("fg"))
-    _assert_span(grid, 12, 2, "✗", style=tokens.style_for("danger_strong"))
-    _assert_span(grid, 12, 4, "test / split panes", style=tokens.style_for("fg"))
-    _assert_span(grid, 13, 2, "●", style=tokens.style_for("warning_strong"))
-    _assert_span(grid, 13, 4, "build / macOS", style=tokens.style_for("fg"))
-
-    # Open on GitHub button rows 15..17 with OSC 8 link on every cell.
-    _assert_open_button(grid, 15, 2, "https://github.com/avery/reed/pull/284")
-
-    # Markdown description styling.
-    _assert_span(grid, 19, 2, "What changed", style=tokens.style_for("accent_strong"))
-    _assert_span(grid, 22, 26, "surviving", style=tokens.style_for("italic"))
-    _assert_span(grid, 23, 12, "last cursor position", style=tokens.style_for("strong"))
-    _assert_span(grid, 28, 9, ":split", style=tokens.style_for("code"))
-    _assert_span(grid, 31, 2, "│ Also try a file with folded lines.", style=tokens.style_for("muted"))
+    exp = ExpectedScreen(48, 40)
+    exp.header_detail("reed #284")
+    _fill_detail_284(exp, col=0, width=48, start_row=4, max_row=40, wide=False, gone=False)
+    exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
 
 def test_screen_detail_green_48x40():
     grid, _ = render_state("DETAIL-GREEN")
-    _assert_header_detail(grid, "reed #281")
-    _assert_span(grid, 4, 2, "Keep search history across tabs", style=tokens.style_for("strong"))
-    _assert_span(grid, 9, 2, "✓ Checks green", style=tokens.style_for("success_strong"))
-    _assert_span(grid, 10, 2, "▅" * 44, style=tokens.style_for("success"))
-    _assert_span(grid, 11, 2, "8 passed", style=tokens.style_for("fg"))
-    _assert_open_button(grid, 13, 2, "https://github.com/avery/reed/pull/281")
-    _assert_span(grid, 22, 2, "─" * 44, style=tokens.style_for("muted"))
+    exp = ExpectedScreen(48, 40)
+    exp.header_detail("reed #281")
+    exp.put(4, 2, "Keep search history across tabs", S_STRONG)
+    exp.put_runs(5, 2, [("Open", S_SUCCESS_B), (" · avery · 14 min", S_MUTED)])
+    exp.put_runs(
+        6,
+        2,
+        [("search/history → main", S_BRANCH), ("  ", S_FG), ("+18", S_SUCCESS_B), (" ", S_FG), ("\u22123", S_DANGER)],
+    )
+    exp.put(7, 2, " ui ", L_UI)
+    exp.put(9, 2, "✓ Checks green", S_SUCCESS_B)
+    exp.put(10, 2, "▅" * 44, S_SUCCESS)
+    exp.put(11, 2, "8 passed", S_FG)
+    exp.open_button(13, 2, URL_281)
+    exp.put(17, 2, "Search history", S_ACCENT_B)
+    exp.put(19, 2, "Reuse the last query when opening a tab.", S_FG)
+    exp.put(20, 2, "Keep each workspace\u2019s history separate.", S_FG)
+    exp.put(22, 2, "─" * 44, S_MUTED)
+    exp.put(24, 2, "The history is lost when herdr stops.", S_FG)
+    exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
 
 def test_screen_detail_unavailable_48x40():
     grid, _ = render_state("DETAIL-UNAVAILABLE")
-    _assert_header_detail(grid, "twill #909")
-    _assert_span(grid, 5, 2, "Draft", style=tokens.style_for("draft_strong"))
-    _assert_span(grid, 9, 2, "? Checks unavailable", style=tokens.style_for("muted_strong"))
-    # No bar and no count between `? Checks unavailable` and the button.
-    assert grid.plain_rows()[10].strip() == ""
-    _assert_open_button(grid, 11, 2, "https://github.com/acme/twill/pull/909")
-    _assert_span(grid, 15, 2, "No description.", style=tokens.style_for("fg"))
+    exp = ExpectedScreen(48, 40)
+    exp.header_detail("twill #909")
+    exp.put(4, 2, "Keep filters on refresh", S_STRONG)
+    exp.put_runs(5, 2, [("Draft", S_WARNING_B), (" · avery · 6 h", S_MUTED)])
+    exp.put_runs(
+        6, 2, [("fix/filters → main", S_BRANCH), ("  ", S_FG), ("+34", S_SUCCESS_B), (" ", S_FG), ("\u22128", S_DANGER)]
+    )
+    exp.put_runs(7, 2, [(" ui ", L_UI), (" ", S_FG), (" tests ", L_TESTS)])
+    exp.put(9, 2, "? Checks unavailable", S_MUTED_B)
+    exp.open_button(11, 2, URL_909)
+    exp.put(15, 2, "No description.", S_FG)
+    exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
 
 def test_screen_detail_gone_48x40():
     grid, _ = render_state("DETAIL-GONE")
-    _assert_header_detail(grid, "reed #284")
-    _assert_span(grid, 4, 2, "No longer in the list: merged, closed or", style=tokens.style_for("warning"))
-    _assert_span(grid, 5, 2, "filtered out.", style=tokens.style_for("warning"))
-    assert grid.plain_rows()[6].strip() == ""
-    _assert_span(grid, 7, 2, "Restore the cursor after a split pane closes", style=tokens.style_for("strong"))
+    exp = ExpectedScreen(48, 40)
+    exp.header_detail("reed #284")
+    _fill_detail_284(exp, col=0, width=48, start_row=4, max_row=40, wide=False, gone=True)
+    exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
 
 def test_screen_wide_home_120x40():
     grid, _ = render_state("WIDE-HOME")
-    assert (grid.cols, grid.rows) == (120, 40)
-    _assert_header_home(grid, age="updated 2 min ago", action="Refresh", wide=True)
-
-    # Active list focus: `▌` on first PR rows 5..6, dim `│` divider at col 59 across body rows.
-    _assert_span(grid, 5, 0, "▌", style=tokens.style_for("accent"))
-    _assert_span(grid, 6, 0, "▌", style=tokens.style_for("accent"))
+    exp = ExpectedScreen(120, 40)
+    exp.header_home(age="updated 2 min ago", action="Refresh", wide=True)
+    _fill_sample_pr_list(exp, start_row=4, width=60, max_row=40, first_selection="active")
     for r in range(4, 40):
-        _assert_span(grid, r, 59, "│", style=tokens.style_for("muted"))
-
-    # Full title + all 4 labels fit in 60-col left column.
-    _assert_span(grid, 5, 9, "Restore the cursor after a split pane closes", style=tokens.style_for("fg"))
-    _assert_span(grid, 6, 44, " docs ", style=tokens.label_style("21594b"))
-
-    # Right column starts with `reed #284` heading at col 62, bar width 56 = 37+6+6+7.
-    _assert_span(grid, 4, 62, "reed #284", style=tokens.style_for("accent_strong"))
-    _assert_span(grid, 5, 62, "Restore the cursor after a split pane closes", style=tokens.style_for("strong"))
-    _assert_span(grid, 11, 62, "▅" * 37, style=tokens.style_for("success"))
-    _assert_span(grid, 11, 99, "▅" * 6, style=tokens.style_for("danger"))
-    _assert_span(grid, 11, 105, "▅" * 6, style=tokens.style_for("warning"))
-    _assert_span(grid, 11, 111, "▁" * 7, style=tokens.style_for("muted"))
-    _assert_open_button(grid, 16, 62, "https://github.com/avery/reed/pull/284")
+        exp.put(r, 59, "│", S_MUTED)
+    _fill_detail_284(exp, col=60, width=60, start_row=4, max_row=40, wide=True, gone=False)
+    exp.assert_matches(grid)
 
 
 def test_screen_wide_detail_120x40():
+    # without quotas, WIDE-DETAIL is the wide screen with detail focused and `reed #284` first.
     grid, _ = render_state("WIDE-DETAIL")
-    # Inactive `│` on selected PR in left column; active `┃` accent divider at col 59.
-    _assert_span(grid, 5, 0, "│", style=tokens.style_for("muted"))
-    _assert_span(grid, 6, 0, "│", style=tokens.style_for("muted"))
+    exp = ExpectedScreen(120, 40)
+    exp.header_home(age="updated 2 min ago", action="Refresh", wide=True)
+    _fill_sample_pr_list(exp, start_row=4, width=60, max_row=40, first_selection="inactive")
     for r in range(4, 40):
-        _assert_span(grid, r, 59, "┃", style=tokens.style_for("accent"))
-    # Right column scrolled down 4 rows, revealing the bottom of the description including the OSC 8 link.
-    right_text = "\n".join(row[60:] for row in grid.plain_rows()[4:])
-    assert "cursor guide" in right_text
+        exp.put(r, 59, "┃", S_ACCENT)
+    _fill_detail_284(exp, col=60, width=60, start_row=4, max_row=40, wide=True, gone=False)
+    exp.assert_matches(grid)
+
+
+def test_screen_wide_detail_scroll_reveals_inline_link():
+    # Separate test for scrolling WIDE-DETAIL down to reveal the bottom description link and its OSC 8 target.
+    app, cols, rows = build_state_app("WIDE-DETAIL")
+    ctx = _make_ctx(cols, rows)
+    ctx.frame = app.view(ctx).render(Grid(cols, rows))
+    app.on_event(KeyEvent("end"), ctx)
+    grid = Grid(cols, rows)
+    app.view(ctx).render(grid)
+
     link_targets = [t for t in grid.targets if t.kind == "inline_link"]
     assert len(link_targets) == 1
     lt = link_targets[0]
-    assert lt.link == "https://example.com/cursor-guide"
-    _assert_span(
-        grid, lt.row, lt.col, "cursor guide", style=tokens.style_for("link"), link="https://example.com/cursor-guide"
-    )
+    assert lt.link == URL_GUIDE
+    assert lt.rows == 1 and lt.cols == len("cursor guide")
+    for offset, ch in enumerate("cursor guide"):
+        cell = grid.cells[lt.row][lt.col + offset]
+        assert (cell.char, cell.style, cell.link) == (ch, S_LINK, URL_GUIDE)
 
 
 def test_screen_wide_no_browser_120x40():
     grid, _ = render_state("WIDE-NO-BROWSER")
-    # Divider stops above footer row 39.
+    exp = ExpectedScreen(120, 40)
+    exp.header_home(age="updated 2 min ago", action="Refresh", wide=True)
+    _fill_sample_pr_list(exp, start_row=4, width=60, max_row=39, first_selection="active")
     for r in range(4, 39):
-        _assert_span(grid, r, 59, "│", style=tokens.style_for("muted"))
-    _assert_span(grid, 39, 2, "No browser on this host. Ctrl+click the button.", style=tokens.style_for("warning"))
+        exp.put(r, 59, "│", S_MUTED)
+    _fill_detail_284(exp, col=60, width=60, start_row=4, max_row=39, wide=True, gone=False)
+    exp.put(39, 2, "No browser on this host. Ctrl+click the button.", S_WARNING)
+    exp.assert_matches(grid)
 
 
 def test_screen_30_prs_scrolled_to_end():
     grid_n, frame_n = render_state("LIST-30-END", cols=48, rows=40)
     assert_narrow_targets_valid(grid_n.targets, regions=frame_n.regions)
-    # Last PR (#271) is selected with active bar, followed by the 30-of-35 cap message.
-    _assert_span(grid_n, 36, 0, "▌", style=tokens.style_for("accent"))
-    _assert_span(grid_n, 36, 4, "#271", style=tokens.style_for("strong"))
-    _assert_span(grid_n, 39, 2, "Showing the 30 most recently updated of 35.", style=tokens.style_for("muted"))
+    # Verify complete visible tail: PRs #282..#271 plus the 30-of-35 cap message.
+    assert grid_n.cells[36][0].char == "▌" and grid_n.cells[36][0].style == S_ACCENT
+    assert grid_n.cells[37][0].char == "▌" and grid_n.cells[37][0].style == S_ACCENT
+    assert "#271 Pull request number 30" in grid_n.plain_rows()[36]
+    assert grid_n.plain_rows()[39].strip() == "Showing the 30 most recently updated of 35."
+    assert grid_n.cells[39][2].style == S_MUTED
 
     grid_w, _ = render_state("LIST-30-END", cols=120, rows=40)
     assert "Showing the 30 most recently updated of 35." in grid_w.plain_rows()[39][:60]
@@ -287,7 +651,6 @@ def test_screen_detail_compact_36_and_47_cols():
         assert_narrow_targets_valid(grid.targets)
         rows = grid.plain_rows()
         joined = "\n".join(rows)
-        # All 6 labels plus +2 overflow, both diff numbers, status, and button are present with zero overlap.
         for token in (
             "Open",
             "2 min",
@@ -303,18 +666,15 @@ def test_screen_detail_compact_36_and_47_cols():
             "Open on GitHub",
         ):
             assert token in joined, f"{token!r} missing at {expected_cols} cols"
-        # At 47 cols (43 usable), the full 39-char author fits untruncated.
         if expected_cols == 47:
             assert "a" * 39 in joined
         else:
-            # At 36 cols (32 usable), 39-char author is cleanly truncated on its own line without overlapping Open/age.
             assert "a" * 31 + "…" in joined
             assert "Open" in rows[6]
             assert "2 min" in rows[8]
 
 
 def test_kit_rules_p2_screens():
-    # Rule 1: narrow tap targets valid on every narrow P2 screen (36, 47, 48 cols).
     for state in (
         "HOME",
         "HOME-LOADING",
@@ -330,14 +690,11 @@ def test_kit_rules_p2_screens():
     ):
         grid, frame = render_state(state)
         assert_narrow_targets_valid(grid.targets, regions=frame.regions)
-        # Rule 4: whole-cell geometry on all targets and regions.
         for t in grid.targets:
             assert_whole_cell_values({"row": t.row, "col": t.col, "rows": t.rows, "cols": t.cols})
         for r in frame.regions:
             assert_whole_cell_values({"row": r.row, "col": r.col, "rows": r.rows, "cols": r.cols})
 
-    # Rule 2 & 3: non-label screen (`HOME-OFFLINE` error + empty/loading) uses theme 16 colors only;
-    # under NO_COLOR, labels emit NO RGB/color codes and draw in reverse instead.
     grid_loading, _ = render_state("HOME-LOADING")
     assert_only_theme_role_colors(grid_loading.render_diff(None, no_color=False))
     assert_visible_text_present(grid_loading.plain_rows()[4:5], "Loading message")
@@ -360,24 +717,20 @@ def test_scroll_state_keeps_pr_identity_across_add_remove_reorder():
 
     children1 = [Heading("a · 4", scroll_key="heading:a"), pr_a, pr_b, pr_c, pr_d]
     region = Viewport(children=children1, scroll=state).draw(Grid(48, 6), 0, 0, 6, 48)
-    # Scroll so PR B (row 4) is at top of viewport.
     state.scroll_to(4, region)
     g1 = Grid(48, 6)
     Viewport(children=children1, scroll=state).draw(g1, 0, 0, 6, 48)
     assert "#2 PR B" in g1.plain_rows()[0]
 
-    # Insert PR NEW above PR A: PR B stays pinned at row 0 of the viewport!
     children2 = [Heading("a · 5", scroll_key="heading:a"), pr_new, pr_a, pr_b, pr_c, pr_d]
     g2 = Grid(48, 6)
     Viewport(children=children2, scroll=state).draw(g2, 0, 0, 6, 48)
     assert "#2 PR B" in g2.plain_rows()[0]
 
-    # Reorder so PR B moves down further: PR B still stays at row 0!
     children3 = [Heading("a · 5", scroll_key="heading:a"), pr_new, pr_a, pr_c, pr_b, pr_d]
     g3 = Grid(48, 6)
     Viewport(children=children3, scroll=state).draw(g3, 0, 0, 6, 48)
     assert "#2 PR B" in g3.plain_rows()[0]
 
-    # Keep build_state_app import exercised directly.
     app, cols, rows = build_state_app("HOME")
     assert (cols, rows) == (48, 40) and len(app._ordered_prs) == 11

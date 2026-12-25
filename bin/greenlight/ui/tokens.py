@@ -59,6 +59,10 @@ ELLIPSIS = "…"
 MIDDLE_DOT = " · "
 ARROW_RIGHT = " → "
 MINUS_SIGN = "\u2212"
+BULLET_CHAR = "•"
+TASK_CHECKED_MARKER = "[x]"
+TASK_UNCHECKED_MARKER = "[ ]"
+ORDERED_LIST_PUNCT = "."
 
 # Normal 16-color ANSI foreground codes (never bright 90-97).
 ANSI_RED = 31
@@ -81,7 +85,7 @@ LABEL_SAMPLE_COLORS: dict[str, str] = {
     "build": "ffe099",
 }
 
-_HEX6_RE = re.compile(r"^[0-9a-fA-F]{6}$")
+_HEX6_RE = re.compile(r"[0-9a-fA-F]{6}")
 
 
 @dataclass(frozen=True)
@@ -147,7 +151,7 @@ def style_for(role: str) -> Style:
 
 def label_style(hex_color: str | None) -> Style:
     """Return RGB label Style from a 6-digit GitHub hex color, or neutral badge when malformed."""
-    if not hex_color or not _HEX6_RE.match(hex_color):
+    if not hex_color or not _HEX6_RE.fullmatch(hex_color):
         return ROLE_STYLES["neutral_label"]
     r = int(hex_color[0:2], 16)
     g = int(hex_color[2:4], 16)

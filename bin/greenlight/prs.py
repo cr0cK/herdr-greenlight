@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -392,6 +393,31 @@ def _dedupe_contexts(nodes: Sequence[Any]) -> list[tuple[str, str]]:
     return resolved
 
 
+def _is_nonneg_int(value: Any) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _accumulate_state_counts(
+    raw_entries: Any,
+    classifier: Any,
+) -> tuple[dict[str, int], bool]:
+    """Sum GraphQL `*CountsByState` entries; returns `(counts, valid)`."""
+    counts = {"passed": 0, "failed": 0, "pending": 0, "cancelled": 0, "skipped": 0}
+    if raw_entries is None:
+        return counts, True
+    if not isinstance(raw_entries, list):
+        return counts, False
+    for entry in raw_entries:
+        if not isinstance(entry, dict):
+            return counts, False
+        cnt = entry.get("count")
+        if not _is_nonneg_int(cnt):
+            return counts, False
+        if cnt > 0:
+            counts[classifier(entry.get("state"))] += cnt
+    return counts, True
+
+
 def summarize_checks(contexts: dict[str, Any] | None, *, has_error: bool = False) -> CheckSummary:
     """Compute §5 check status, counts, and failed/pending names from a rollup contexts object."""
     if has_error:
@@ -402,40 +428,85 @@ def summarize_checks(contexts: dict[str, Any] | None, *, has_error: bool = False
     raw_nodes = contexts.get("nodes")
     nodes = [n for n in raw_nodes if isinstance(n, dict)] if isinstance(raw_nodes, list) else []
     raw_total = contexts.get("totalCount")
-    total_count = raw_total if isinstance(raw_total, int) and raw_total >= 0 else len(nodes)
+    total_count = raw_total if _is_nonneg_int(raw_total) else len(nodes)
 
     deduped = _dedupe_contexts(nodes)
     failed_names = tuple(name for bucket, name in deduped if bucket == "failed")[:MAX_SHOWN_CHECK_NAMES]
     pending_names = tuple(name for bucket, name in deduped if bucket == "pending")[:MAX_SHOWN_CHECK_NAMES]
 
     if total_count > MAX_FETCHED_CHECKS or total_count > len(nodes):
-        counts = {"passed": 0, "failed": 0, "pending": 0, "cancelled": 0, "skipped": 0}
-        cr_by_state = contexts.get("checkRunCountsByState")
-        if isinstance(cr_by_state, list):
-            for entry in cr_by_state:
-                if not isinstance(entry, dict):
-                    continue
-                cnt = entry.get("count")
-                if isinstance(cnt, int) and cnt > 0:
-                    counts[_classify_check_run_state_count(entry.get("state"))] += cnt
-        sc_by_state = contexts.get("statusContextCountsByState")
-        if isinstance(sc_by_state, list):
-            for entry in sc_by_state:
-                if not isinstance(entry, dict):
-                    continue
-                cnt = entry.get("count")
-                if isinstance(cnt, int) and cnt > 0:
-                    counts[_classify_status_context(entry.get("state"))] += cnt
+        cr_counts, cr_valid = _accumulate_state_counts(
+            contexts.get("checkRunCountsByState"), _classify_check_run_state_count
+        )
+        sc_counts, sc_valid = _accumulate_state_counts(
+            contexts.get("statusContextCountsByState"), _classify_status_context
+        )
 
+        raw_cr_total = contexts.get("checkRunCount")
+        raw_sc_total = contexts.get("statusContextCount")
+        cr_total = raw_cr_total if _is_nonneg_int(raw_cr_total) else None
+        sc_total = raw_sc_total if _is_nonneg_int(raw_sc_total) else None
+
+        inconsistent = not cr_valid or not sc_valid
+        if raw_cr_total is not None and cr_total is None:
+            inconsistent = True
+        if raw_sc_total is not None and sc_total is None:
+            inconsistent = True
+
+        cr_sum = sum(cr_counts.values())
+        sc_sum = sum(sc_counts.values())
+        if cr_total is not None:
+            if cr_sum > cr_total:
+                inconsistent = True
+            elif cr_sum < cr_total:
+                cr_counts["pending"] += cr_total - cr_sum
+        if sc_total is not None:
+            if sc_sum > sc_total:
+                inconsistent = True
+            elif sc_sum < sc_total:
+                sc_counts["pending"] += sc_total - sc_sum
+        if cr_total is not None and sc_total is not None and cr_total + sc_total != total_count:
+            inconsistent = True
+
+        counts = {k: cr_counts[k] + sc_counts[k] for k in cr_counts}
         accounted = sum(counts.values())
-        total = max(total_count, accounted)
-        # MON §5: totals that do not add up to all checks never make a PR green; the rest is pending.
-        if accounted < total:
-            counts["pending"] += total - accounted
-        status = _status_from_counts(total=total, **counts)
+        if accounted > total_count:
+            inconsistent = True
+
+        if inconsistent:
+            # Totals disagree with totalCount or sub-totals: never report a false green.
+            # Keep confirmed per-node outcomes, preserve any failure reported in totals,
+            # and classify all unresolved checks as pending (MON §5).
+            node_counts = {"passed": 0, "failed": 0, "pending": 0, "cancelled": 0, "skipped": 0}
+            for bucket, _ in deduped:
+                node_counts[bucket] += 1
+            reported_failed = max(node_counts["failed"], min(counts["failed"], total_count))
+            node_counts["failed"] = reported_failed
+            while sum(node_counts.values()) > total_count:
+                for key in ("passed", "skipped", "cancelled", "pending"):
+                    if node_counts[key] > 0:
+                        node_counts[key] -= 1
+                        break
+                else:
+                    break
+            remaining = total_count - sum(node_counts.values())
+            if remaining > 0:
+                node_counts["pending"] += remaining
+            elif node_counts["failed"] == 0 and node_counts["pending"] == 0 and total_count > 0:
+                for key in ("passed", "skipped", "cancelled"):
+                    if node_counts[key] > 0:
+                        node_counts[key] -= 1
+                        node_counts["pending"] += 1
+                        break
+            counts = node_counts
+        elif accounted < total_count:
+            # MON §5: totals that do not add up to all checks never make a PR green; the rest is pending.
+            counts["pending"] += total_count - accounted
+
+        status = _status_from_counts(total=total_count, **counts)
         return CheckSummary(
             status=status,
-            total=total,
+            total=total_count,
             passed=counts["passed"],
             failed=counts["failed"],
             pending=counts["pending"],
@@ -736,7 +807,7 @@ def snapshot_to_dict(snapshot: PrSnapshot) -> dict[str, Any]:
 
 def snapshot_from_dict(data: Any) -> PrSnapshot | None:
     """Deserialize a persisted PrSnapshot dict; returns None if malformed."""
-    if not isinstance(data, dict) or data.get("version") != 1:
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data.get("version") != 1:
         return None
     viewer_login = data.get("viewer_login")
     author = data.get("author")
@@ -749,19 +820,24 @@ def snapshot_from_dict(data: Any) -> PrSnapshot | None:
         or not isinstance(author, str)
         or not isinstance(exclude, list)
         or not all(isinstance(e, str) for e in exclude)
+        or isinstance(fetched_at, bool)
         or not isinstance(fetched_at, (int, float))
-        or not isinstance(total_count, int)
+        or not math.isfinite(fetched_at)
+        or not _is_nonneg_int(total_count)
         or not isinstance(raw_prs, list)
     ):
         return None
 
-    valid_statuses = {"failed", "pending", "cancelled", "passed", "skipped", "unavailable", "none"}
+    valid_statuses = frozenset({"failed", "pending", "cancelled", "passed", "skipped", "unavailable", "none"})
     prs: list[PullRequest] = []
     for item in raw_prs:
         if not isinstance(item, dict):
             return None
         chk = item.get("checks")
-        if not isinstance(chk, dict) or chk.get("status") not in valid_statuses:
+        if not isinstance(chk, dict):
+            return None
+        chk_status = chk.get("status")
+        if not isinstance(chk_status, str) or chk_status not in valid_statuses:
             return None
         raw_labels = item.get("labels")
         if not isinstance(raw_labels, list):
@@ -774,39 +850,65 @@ def snapshot_from_dict(data: Any) -> PrSnapshot | None:
             if swatch is not None and not isinstance(swatch, str):
                 return None
             labels.append(PullRequestLabel(name=lbl["name"], swatch_hex=swatch))
-        try:
-            prs.append(
-                PullRequest(
-                    owner=str(item["owner"]),
-                    repo=str(item["repo"]),
-                    number=int(item["number"]),
-                    title=str(item["title"]),
-                    url=str(item["url"]),
-                    is_draft=bool(item["is_draft"]),
-                    updated_at=str(item["updated_at"]),
-                    author=str(item["author"]),
-                    head_ref=str(item["head_ref"]),
-                    base_ref=str(item["base_ref"]),
-                    additions=int(item["additions"]),
-                    deletions=int(item["deletions"]),
-                    labels=tuple(labels),
-                    total_labels=int(item["total_labels"]),
-                    checks=CheckSummary(
-                        status=chk["status"],
-                        total=int(chk.get("total", 0)),
-                        passed=int(chk.get("passed", 0)),
-                        failed=int(chk.get("failed", 0)),
-                        pending=int(chk.get("pending", 0)),
-                        cancelled=int(chk.get("cancelled", 0)),
-                        skipped=int(chk.get("skipped", 0)),
-                        failed_names=tuple(str(n) for n in chk.get("failed_names", ())),
-                        pending_names=tuple(str(n) for n in chk.get("pending_names", ())),
-                    ),
-                    body=str(item.get("body", "")),
-                )
-            )
-        except (KeyError, TypeError, ValueError):
+
+        str_fields = ("owner", "repo", "title", "url", "updated_at", "author", "head_ref", "base_ref")
+        if any(not isinstance(item.get(f), str) for f in str_fields):
             return None
+        body = item.get("body", "")
+        if not isinstance(body, str):
+            return None
+        if not isinstance(item.get("is_draft"), bool):
+            return None
+        int_fields = ("number", "additions", "deletions", "total_labels")
+        if any(not _is_nonneg_int(item.get(f)) for f in int_fields):
+            return None
+        chk_int_fields = ("total", "passed", "failed", "pending", "cancelled", "skipped")
+        chk_ints: dict[str, int] = {}
+        for f in chk_int_fields:
+            val = chk.get(f, 0)
+            if not _is_nonneg_int(val):
+                return None
+            chk_ints[f] = val
+        raw_failed_names = chk.get("failed_names", [])
+        raw_pending_names = chk.get("pending_names", [])
+        if (
+            not isinstance(raw_failed_names, list)
+            or not all(isinstance(n, str) for n in raw_failed_names)
+            or not isinstance(raw_pending_names, list)
+            or not all(isinstance(n, str) for n in raw_pending_names)
+        ):
+            return None
+
+        prs.append(
+            PullRequest(
+                owner=item["owner"],
+                repo=item["repo"],
+                number=item["number"],
+                title=item["title"],
+                url=item["url"],
+                is_draft=item["is_draft"],
+                updated_at=item["updated_at"],
+                author=item["author"],
+                head_ref=item["head_ref"],
+                base_ref=item["base_ref"],
+                additions=item["additions"],
+                deletions=item["deletions"],
+                labels=tuple(labels),
+                total_labels=item["total_labels"],
+                checks=CheckSummary(
+                    status=chk_status,  # type: ignore[arg-type]
+                    total=chk_ints["total"],
+                    passed=chk_ints["passed"],
+                    failed=chk_ints["failed"],
+                    pending=chk_ints["pending"],
+                    cancelled=chk_ints["cancelled"],
+                    skipped=chk_ints["skipped"],
+                    failed_names=tuple(raw_failed_names),
+                    pending_names=tuple(raw_pending_names),
+                ),
+                body=body,
+            )
+        )
 
     return PrSnapshot(
         viewer_login=viewer_login,

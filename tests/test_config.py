@@ -119,7 +119,28 @@ def test_config_exclude_validation_and_limit():
         ["acme/.."],
         ["bad--owner/r"],
         ["acme/bad space"],
+        ["orbit\n"],
+        ["acme/repo\n"],
     ):
         res = parse_config_text(json.dumps({"exclude": bad}))
         assert res.error == "config.json: exclude is not valid.", f"expected invalid for {bad!r}"
         assert res.blocks_prs is True
+
+
+def test_config_rejects_trailing_newlines():
+    # regexes must use fullmatch so a final newline is never accepted.
+    res_author = parse_config_text(json.dumps({"author": "avery\n"}))
+    assert res_author.error == "config.json: author is not valid."
+    assert res_author.blocks_prs is True
+
+    res_order = parse_config_text(json.dumps({"order": ["acme\n"]}))
+    assert res_order.error == "config.json: order is not valid."
+    assert res_order.blocks_prs is False
+
+    res_exclude_owner = parse_config_text(json.dumps({"exclude": ["acme\n"]}))
+    assert res_exclude_owner.error == "config.json: exclude is not valid."
+    assert res_exclude_owner.blocks_prs is True
+
+    res_exclude_repo = parse_config_text(json.dumps({"exclude": ["acme/reed\n"]}))
+    assert res_exclude_repo.error == "config.json: exclude is not valid."
+    assert res_exclude_repo.blocks_prs is True

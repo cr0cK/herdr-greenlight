@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -38,7 +38,7 @@ from greenlight.prs import (
     format_header_age,
     group_pull_requests,
 )
-from greenlight.store import load_pr_snapshot, save_pr_snapshot, state_dir_from_env
+from greenlight.store import PRS_FILENAME, SnapshotWriter, load_pr_snapshot, state_dir_from_env
 from greenlight.ui import (
     Button,
     CheckItem,
@@ -59,6 +59,7 @@ from greenlight.ui import (
     SelectionState,
     Title,
     Viewport,
+    ViewportRegion,
     layout_for,
 )
 
@@ -74,7 +75,15 @@ FOOTER_DURATION_S = 5.0
 @dataclass(frozen=True)
 class _FetchPayload:
     token: int
-    result: FetchResult
+    result: FetchResult | None = None
+    error: BaseException | None = None
+
+
+@dataclass(frozen=True)
+class _CachePayload:
+    token: int
+    filter_key: tuple[str, frozenset[str]]
+    snapshot: PrSnapshot | None
 
 
 def _filter_key(config: Config) -> tuple[str, frozenset[str]]:
@@ -85,14 +94,21 @@ def _pr_scroll_key(pr_id: str) -> str:
     return f"pr:{pr_id}"
 
 
+def _parse_task_token(key: str, prefix: str) -> int | None:
+    if not key.startswith(prefix):
+        return None
+    suffix = key[len(prefix) :]
+    if suffix.isdigit():
+        return int(suffix)
+    return None
+
+
 class MonitorApp:
     """Greenlight monitor screen showing open pull requests, detail view, and refresh timers."""
 
     def __init__(
         self,
         *,
-        items: Sequence[Component] | None = None,
-        detail_items: Sequence[Component] = (),
         env: Mapping[str, str] | None = None,
         now_fn: Callable[[], float] | None = None,
         config_result: ConfigResult | None = None,
@@ -107,10 +123,6 @@ class MonitorApp:
         age_interval_s: float = AGE_TICK_INTERVAL_S,
         footer_duration_s: float = FOOTER_DURATION_S,
     ) -> None:
-        # Static-items mode preserved for P1 foundations tests.
-        self._static_items: Sequence[Component] | None = items
-        self._static_detail_items: Sequence[Component] = detail_items
-
         self._env: Mapping[str, str] = os.environ if env is None else env
         self._now_fn: Callable[[], float] = time.time if now_fn is None else now_fn
         self._auto_fetch = auto_fetch
@@ -121,14 +133,17 @@ class MonitorApp:
 
         self.process_tracker = ProcessTracker()
         self._state_dir = state_dir_from_env(self._env)
+        self._snapshot_writer = SnapshotWriter(self._state_dir)
         self._config_result: ConfigResult = (
             config_result if config_result is not None else load_config(config_path_from_env(self._env))
         )
 
         self._list_scroll = ScrollState()
         self._detail_scroll = ScrollState()
+        self._detail_scroll_pr_id: str | None = None
         self._last_layout: LayoutMode = "narrow"
         self._last_non_small: Literal["narrow", "wide"] | None = None
+        self._layout_dirty = True
 
         self._narrow_page: Literal["home", "detail"] = "home"
         self._wide_focus: FocusSide = "list"
@@ -151,36 +166,45 @@ class MonitorApp:
 
         self._fetch_seq = 0
         self._fetch_in_flight: tuple[int, tuple[str, frozenset[str]]] | None = None
+        self._cache_token = 0
         self._forced_refreshing = refreshing
+        self._description_cache: dict[str, tuple[str, Description]] = {}
 
         if initial_snapshot is not None:
             self._apply_snapshot(initial_snapshot, layout="narrow")
+            if initial_error is not None:
+                self._pr_error = initial_error
 
     def on_start(self, ctx: LoopContext) -> None:
         layout = layout_for(ctx.cols, ctx.rows)
         self._last_layout = layout
         if layout in ("narrow", "wide"):
             self._last_non_small = layout
-        if self._static_items is not None:
-            return
 
         cfg = self._config_result.config
         if (
             not self._config_result.blocks_prs
             and not self._has_loaded
             and self._state_dir is not None
-            and (self._state_dir / "prs.json").is_file()
+            and not self._env.get("GH_TOKEN")
+            and not self._env.get("GITHUB_TOKEN")
+            and (self._state_dir / PRS_FILENAME).is_file()
         ):
-            # Only probe `gh config get user` when a cache file actually exists.
-            login = active_gh_user(self.process_tracker, env=self._env)
-            kept = load_pr_snapshot(
-                self._state_dir,
-                author=cfg.author,
-                exclude=cfg.exclude,
-                active_login=login,
-            )
-            if kept is not None:
-                self._apply_snapshot(kept, layout=layout)
+            # Never hold the first frame for `gh config get user`: run it off the event loop (MON §8).
+            self._cache_token += 1
+            cache_token = self._cache_token
+            key = _filter_key(cfg)
+            state_dir = self._state_dir
+            author = cfg.author
+            exclude = cfg.exclude
+            env = self._env
+
+            def _load_cache() -> _CachePayload:
+                login = active_gh_user(self.process_tracker, env=env)
+                kept = load_pr_snapshot(state_dir, author=author, exclude=exclude, active_login=login)
+                return _CachePayload(token=cache_token, filter_key=key, snapshot=kept)
+
+            ctx.submit(f"load_cache:{cache_token}", _load_cache)
 
         ctx.set_timer("age_tick", self._age_interval_s, repeat=True)
         if not self._config_result.blocks_prs and self._auto_fetch:
@@ -189,6 +213,7 @@ class MonitorApp:
 
     def on_stop(self) -> None:
         self.process_tracker.stop_all()
+        self._snapshot_writer.close()
 
     @property
     def is_refreshing(self) -> bool:
@@ -199,17 +224,20 @@ class MonitorApp:
         prev_cfg = self._config_result.config
         prev_blocked = self._config_result.blocks_prs
         self._config_result = config_result
+        self._layout_dirty = True
 
         if config_result.blocks_prs:
             self._fetch_in_flight = None
+            self._cache_token += 1
             ctx.cancel_timer("pr_refresh")
             return
 
         new_cfg = config_result.config
         filter_changed = _filter_key(prev_cfg) != _filter_key(new_cfg)
         if filter_changed or prev_blocked:
-            # Drop any in-flight read started under previous author/exclude and clear stale PRs.
+            # Drop any in-flight read or cache load started under previous author/exclude.
             self._fetch_in_flight = None
+            self._cache_token += 1
             self._clear_pr_list()
             if self._auto_fetch:
                 ctx.set_timer("pr_refresh", self._refresh_interval_s, repeat=True)
@@ -219,7 +247,7 @@ class MonitorApp:
 
     def request_refresh(self, ctx: LoopContext) -> None:
         """Start a PR fetch or join one already running with the same author and exclude."""
-        if self._static_items is not None or self._config_result.blocks_prs:
+        if self._config_result.blocks_prs:
             return
         cfg = self._config_result.config
         key = _filter_key(cfg)
@@ -237,23 +265,28 @@ class MonitorApp:
         timeout = self._gh_timeout
 
         def _run() -> _FetchPayload:
-            res = fetch_pull_requests(
-                self.process_tracker,
-                author=author,
-                exclude=exclude,
-                env=self._env,
-                timeout=timeout,
-                now=self._now_fn(),
-            )
+            try:
+                res = fetch_pull_requests(
+                    self.process_tracker,
+                    author=author,
+                    exclude=exclude,
+                    env=self._env,
+                    timeout=timeout,
+                    now=self._now_fn(),
+                )
+            except Exception as exc:
+                return _FetchPayload(token=token, error=exc)
             return _FetchPayload(token=token, result=res)
 
-        ctx.submit("pr_fetch", _run)
+        ctx.submit(f"pr_fetch:{token}", _run)
 
     def _clear_pr_list(self) -> None:
+        self._snapshot_writer.cancel_pending()
         self._raw_prs = ()
         self._groups = ()
         self._ordered_prs = []
         self._pr_by_id = {}
+        self._description_cache.clear()
         self._total_count = 0
         self._fetched_at = None
         self._has_loaded = False
@@ -261,15 +294,22 @@ class MonitorApp:
         self._selected_id = None
         self._detail_pr = None
         self._detail_gone = False
+        self._narrow_page = "home"
+        self._detail_scroll_pr_id = None
         self._list_scroll.to_start()
         self._detail_scroll.to_start()
+        self._layout_dirty = True
+
+    def _effective_layout(self, layout: LayoutMode | None = None) -> Literal["narrow", "wide"]:
+        if layout == "narrow" or layout == "wide":
+            return layout
+        return self._last_non_small or "narrow"
 
     def _is_reading_detail(self, layout: LayoutMode) -> bool:
-        if layout == "narrow":
-            return self._narrow_page == "detail"
-        if layout == "wide":
-            return self._wide_focus == "detail"
-        return False
+        eff = self._effective_layout(layout)
+        if eff == "narrow":
+            return self._narrow_page == "detail" and self._detail_pr is not None
+        return self._wide_focus == "detail"
 
     def _selected_pr(self) -> PullRequest | None:
         if self._selected_id is None:
@@ -280,6 +320,13 @@ class MonitorApp:
         if self._detail_pr is not None:
             return self._detail_pr
         return self._selected_pr()
+
+    def _sync_detail_scroll_owner(self, pr: PullRequest | None) -> None:
+        """Reset detail scroll whenever the displayed PR changes (MON §3, §4)."""
+        new_id = pr.id if pr is not None else None
+        if new_id != self._detail_scroll_pr_id:
+            self._detail_scroll.to_start()
+            self._detail_scroll_pr_id = new_id
 
     def _selected_index(self) -> int:
         if not self._ordered_prs:
@@ -318,28 +365,43 @@ class MonitorApp:
         else:
             self._selected_id = ordered[0].id
 
-        # Reconcile detail view (MON §4, §6).
-        if reading_detail and pinned_detail is not None:
-            fresh = by_id.get(pinned_detail.id)
-            if fresh is not None:
-                self._detail_pr = fresh
-                self._detail_gone = False
+        # Reconcile detail view against the last usable layout (MON §4, §6).
+        if reading_detail:
+            if pinned_detail is not None:
+                fresh = by_id.get(pinned_detail.id)
+                if fresh is not None:
+                    self._detail_pr = fresh
+                    self._detail_gone = False
+                else:
+                    # Keep showing the removed PR under the gone warning until user leaves detail.
+                    self._detail_gone = True
             else:
-                # Keep showing the removed PR under the gone warning until user leaves detail.
-                self._detail_gone = True
+                # Wide detail already had focus before any PR arrived: pin the first available PR now.
+                self._detail_pr = self._selected_pr()
+                self._detail_gone = False
         else:
             self._detail_pr = None
             self._detail_gone = False
-            if old_selected is not None and self._selected_id != old_selected:
-                self._detail_scroll.to_start()
 
-    def _apply_snapshot(self, snapshot: PrSnapshot, *, layout: LayoutMode) -> None:
+        # Prune cached descriptions for PRs no longer present or pinned.
+        keep_ids = set(by_id)
+        if self._detail_pr is not None:
+            keep_ids.add(self._detail_pr.id)
+        for cached_id in list(self._description_cache):
+            if cached_id not in keep_ids:
+                self._description_cache.pop(cached_id, None)
+
+        self._sync_detail_scroll_owner(self._shown_detail_pr())
+        self._layout_dirty = True
+
+    def _apply_snapshot(self, snapshot: PrSnapshot, *, layout: LayoutMode, clear_error: bool = True) -> None:
         self._viewer_login = snapshot.viewer_login
         self._fetched_at = snapshot.fetched_at
         self._total_count = snapshot.total_count
         self._raw_prs = snapshot.prs
         self._has_loaded = True
-        self._pr_error = None
+        if clear_error:
+            self._pr_error = None
         self._regroup(layout=layout)
 
     def _scroll_for(self, region_id: str) -> ScrollState | None:
@@ -348,6 +410,14 @@ class MonitorApp:
         if region_id == "detail":
             return self._detail_scroll
         return None
+
+    def _ensure_frame(self, ctx: LoopContext, region_id: str) -> ViewportRegion | None:
+        region = ctx.frame.region(region_id)
+        if self._layout_dirty or region is None:
+            ctx.frame = self.view(ctx).measure_frame(ctx.cols, ctx.rows)
+            self._layout_dirty = False
+            region = ctx.frame.region(region_id)
+        return region
 
     def _open_url(self, url: str, ctx: LoopContext) -> None:
         if not url:
@@ -360,7 +430,14 @@ class MonitorApp:
 
     def _show_no_browser_footer(self, ctx: LoopContext) -> None:
         self._footer_message = NO_BROWSER_MESSAGE
+        self._layout_dirty = True
         ctx.set_timer("clear_footer", self._footer_duration_s, repeat=False)
+
+    def _heading_for_first_in_group(self, pr: PullRequest) -> str | None:
+        for group in self._groups:
+            if group.prs and group.prs[0].id == pr.id:
+                return f"heading:{group.owner.lower()}"
+        return None
 
     def _select_index(self, new_index: int, *, layout: LayoutMode, mark_narrow_key: bool = True) -> None:
         if not self._ordered_prs:
@@ -371,16 +448,17 @@ class MonitorApp:
         self._selected_id = new_pr.id
         if layout == "narrow" and mark_narrow_key:
             self._narrow_selection_shown = True
-        self._list_scroll.reveal(_pr_scroll_key(new_pr.id))
-        if layout == "wide" and changed:
+        self._list_scroll.reveal(_pr_scroll_key(new_pr.id), include_above=self._heading_for_first_in_group(new_pr))
+        if changed:
             self._detail_pr = None
             self._detail_gone = False
-            self._detail_scroll.to_start()
+            self._sync_detail_scroll_owner(new_pr if layout == "wide" else None)
 
     def _handle_resize(self, cols: int, rows: int) -> None:
         new_layout = layout_for(cols, rows)
         prev_layout = self._last_layout
         self._last_layout = new_layout
+        self._layout_dirty = True
         if new_layout not in ("narrow", "wide"):
             return
         prev_non_small = self._last_non_small
@@ -394,55 +472,24 @@ class MonitorApp:
             if self._wide_focus == "detail" and shown is not None:
                 self._narrow_page = "detail"
                 self._detail_pr = shown
+                self._sync_detail_scroll_owner(shown)
             else:
                 self._narrow_page = "home"
                 self._detail_pr = None
                 self._detail_gone = False
+                self._sync_detail_scroll_owner(None)
         elif prev_non_small == "narrow" and new_layout == "wide":
             if self._narrow_page == "detail" and self._detail_pr is not None:
                 self._wide_focus = "detail"
+                self._sync_detail_scroll_owner(self._detail_pr)
             else:
                 self._wide_focus = "list"
                 if prev_layout == "narrow":
                     self._detail_pr = None
                     self._detail_gone = False
-
-    def _on_static_event(self, event: Event, ctx: LoopContext) -> None:
-        if isinstance(event, KeyEvent):
-            if event.key in ("q", "ctrl+c", "esc"):
-                ctx.quit(0)
-                return
-            if event.key == "r":
-                return
-            region_id = "list" if ctx.frame.layout == "wide" else "main"
-            state = self._scroll_for(region_id)
-            region = ctx.frame.region(region_id)
-            if state is None or region is None:
-                return
-            if event.key == "up":
-                state.step(-1, region)
-            elif event.key == "down":
-                state.step(1, region)
-            elif event.key == "page_up":
-                state.page(-1, region)
-            elif event.key == "page_down":
-                state.page(1, region)
-            elif event.key == "home":
-                state.to_start()
-            elif event.key == "end":
-                state.to_end(region)
-        elif isinstance(event, MouseEvent) and event.kind in ("wheel_up", "wheel_down"):
-            region = ctx.region_at(event.row, event.col)
-            if region is not None:
-                state = self._scroll_for(region.id)
-                if state is not None:
-                    state.step(-1 if event.kind == "wheel_up" else 1, region)
+                self._sync_detail_scroll_owner(self._shown_detail_pr())
 
     def on_event(self, event: Event, ctx: LoopContext) -> None:
-        if self._static_items is not None:
-            self._on_static_event(event, ctx)
-            return
-
         if isinstance(event, ResizeEvent):
             self._handle_resize(event.cols, event.rows)
             return
@@ -452,6 +499,7 @@ class MonitorApp:
                 self.request_refresh(ctx)
             elif event.name == "clear_footer":
                 self._footer_message = None
+                self._layout_dirty = True
             elif event.name == "age_tick":
                 # Dirty flag triggers redraw; Grid.render_diff writes nothing if unchanged.
                 pass
@@ -465,9 +513,10 @@ class MonitorApp:
             if event.kind in ("wheel_up", "wheel_down"):
                 region = ctx.region_at(event.row, event.col)
                 if region is not None:
+                    live_region = self._ensure_frame(ctx, region.id)
                     state = self._scroll_for(region.id)
-                    if state is not None:
-                        state.step(-1 if event.kind == "wheel_up" else 1, region)
+                    if state is not None and live_region is not None:
+                        state.step(-1 if event.kind == "wheel_up" else 1, live_region)
             return
 
         if isinstance(event, TargetEvent):
@@ -483,30 +532,50 @@ class MonitorApp:
                 self._show_no_browser_footer(ctx)
             return
 
-        if event.key != "pr_fetch":
+        if event.key == "load_cache" or event.key.startswith("load_cache:"):
+            if event.error is not None or self._has_loaded or self._config_result.blocks_prs:
+                return
+            payload = event.value
+            if not isinstance(payload, _CachePayload):
+                return
+            if payload.token != self._cache_token:
+                return
+            if payload.filter_key != _filter_key(self._config_result.config):
+                return
+            if payload.snapshot is not None:
+                self._apply_snapshot(payload.snapshot, layout=layout_for(ctx.cols, ctx.rows), clear_error=False)
             return
 
-        if event.error is not None:
-            self._fetch_in_flight = None
-            self._pr_error = f"gh failed: {event.error}"
+        if event.key != "pr_fetch" and not event.key.startswith("pr_fetch:"):
             return
 
-        payload = event.value
-        if not isinstance(payload, _FetchPayload):
-            return
-        # Drop stale reads superseded by a change to author or exclude (MON §8).
-        if self._fetch_in_flight is None or payload.token != self._fetch_in_flight[0]:
+        key_token = _parse_task_token(event.key, "pr_fetch:")
+        payload = event.value if isinstance(event.value, _FetchPayload) else None
+        token = payload.token if payload is not None else key_token
+
+        # Reject stale outcomes (including worker exceptions) before mutating any state (MON §8).
+        if token is None or self._fetch_in_flight is None or token != self._fetch_in_flight[0]:
             return
         self._fetch_in_flight = None
 
+        err = event.error if event.error is not None else (payload.error if payload is not None else None)
+        if err is not None:
+            self._pr_error = f"gh failed: {err}"
+            self._layout_dirty = True
+            return
+
+        if payload is None or payload.result is None:
+            return
         res = payload.result
         if res.cancelled:
             return
         if res.snapshot is not None:
-            save_pr_snapshot(self._state_dir, res.snapshot)
+            # Show immediately on the event loop; persist asynchronously off-thread (MON §8).
             self._apply_snapshot(res.snapshot, layout=layout_for(ctx.cols, ctx.rows))
+            self._snapshot_writer.schedule(res.snapshot)
         elif res.error is not None:
             self._pr_error = res.error
+            self._layout_dirty = True
 
     def _handle_target(self, event: TargetEvent, ctx: LoopContext) -> None:
         action = event.target.action
@@ -516,9 +585,7 @@ class MonitorApp:
             self.request_refresh(ctx)
             return
         if action == "back":
-            self._narrow_page = "home"
-            self._detail_pr = None
-            self._detail_gone = False
+            self._leave_narrow_detail()
             return
         if action == "open_url":
             url = event.target.link or (event.target.payload if isinstance(event.target.payload, str) else "")
@@ -530,6 +597,7 @@ class MonitorApp:
                 self._wide_focus = "detail"
                 if self._detail_pr is None:
                     self._detail_pr = self._selected_pr()
+                self._sync_detail_scroll_owner(self._detail_pr)
             elif side == "list":
                 self._leave_wide_detail()
             return
@@ -537,28 +605,37 @@ class MonitorApp:
             pr_id = event.target.payload
             if isinstance(pr_id, str) and pr_id in self._pr_by_id:
                 pr = self._pr_by_id[pr_id]
-                changed = pr_id != self._selected_id
                 self._selected_id = pr_id
                 if layout == "narrow":
                     self._narrow_page = "detail"
                     self._detail_pr = pr
                     self._detail_gone = False
                     self._detail_scroll.to_start()
+                    self._detail_scroll_pr_id = pr.id
+                    self._layout_dirty = True
                 elif layout == "wide":
                     self._wide_focus = "list"
                     self._detail_pr = None
                     self._detail_gone = False
-                    if changed:
-                        self._detail_scroll.to_start()
+                    self._sync_detail_scroll_owner(pr)
+                    self._layout_dirty = True
+
+    def _leave_narrow_detail(self) -> None:
+        self._narrow_page = "home"
+        self._detail_pr = None
+        self._detail_gone = False
+        self._sync_detail_scroll_owner(None)
+        self._layout_dirty = True
 
     def _leave_wide_detail(self) -> None:
         self._wide_focus = "list"
         if self._detail_gone:
             self._detail_gone = False
             self._detail_pr = None
-            self._detail_scroll.to_start()
+            self._layout_dirty = True
         else:
             self._detail_pr = None
+        self._sync_detail_scroll_owner(self._shown_detail_pr())
 
     def _handle_key(self, key: str, ctx: LoopContext) -> None:
         if key in ("q", "ctrl+c"):
@@ -589,14 +666,12 @@ class MonitorApp:
     def _handle_detail_key(self, key: str, layout: LayoutMode, ctx: LoopContext) -> None:
         if key in ("esc", "left"):
             if layout == "narrow":
-                self._narrow_page = "home"
-                self._detail_pr = None
-                self._detail_gone = False
+                self._leave_narrow_detail()
             else:
                 self._leave_wide_detail()
             return
 
-        region = ctx.frame.region("detail")
+        region = self._ensure_frame(ctx, "detail")
         if key == "up":
             self._detail_scroll.step(-1, region)
         elif key == "down":
@@ -616,7 +691,7 @@ class MonitorApp:
             return
 
         region_id = "list" if layout == "wide" else "main"
-        region = ctx.frame.region(region_id)
+        region = self._ensure_frame(ctx, region_id)
 
         if key in ("enter", "right"):
             if layout == "narrow":
@@ -626,11 +701,15 @@ class MonitorApp:
                     self._detail_pr = pr
                     self._detail_gone = False
                     self._detail_scroll.to_start()
+                    self._detail_scroll_pr_id = pr.id
+                    self._layout_dirty = True
             else:
                 # MON §4: right column takes focus even with no PR (for quotas in P3).
                 self._wide_focus = "detail"
                 self._detail_pr = self._selected_pr()
                 self._detail_gone = False
+                self._sync_detail_scroll_owner(self._detail_pr)
+                self._layout_dirty = True
             return
 
         if not self._ordered_prs:
@@ -676,6 +755,14 @@ class MonitorApp:
         elif key == "end":
             self._select_index(len(self._ordered_prs) - 1, layout=layout)
             self._list_scroll.to_end(region)
+
+    def _description_for(self, pr: PullRequest) -> Description:
+        cached = self._description_cache.get(pr.id)
+        if cached is not None and cached[0] == pr.body:
+            return cached[1]
+        desc = Description(parse_markdown(pr.body), scroll_key=f"detail:{pr.id}:description")
+        self._description_cache[pr.id] = (pr.body, desc)
+        return desc
 
     def build_pr_list_components(self, *, wide: bool, now: float) -> list[Component]:
         """Build the pull request list components (reused by P3 below quotas)."""
@@ -729,13 +816,13 @@ class MonitorApp:
         return items
 
     def build_detail_components(self, pr: PullRequest, *, wide: bool, gone: bool, now: float) -> list[Component]:
-        """Build the pull request detail components (reused by P3 below quotas)."""
+        """Build the pull request detail components with stable section keys (reused by P3 below quotas)."""
         items: list[Component] = []
         if wide:
-            items.append(Heading(pr.repo_with_number, scroll_key=f"detail:heading:{pr.id}"))
+            items.append(Heading(pr.repo_with_number, scroll_key=f"detail:{pr.id}:heading"))
         if gone:
-            items.append(Message(DETAIL_GONE_MESSAGE, tone="warning", gap="row", scroll_key="detail:gone"))
-        items.append(Title(pr.title))
+            items.append(Message(DETAIL_GONE_MESSAGE, tone="warning", gap="row", scroll_key=f"detail:{pr.id}:gone"))
+        items.append(Title(pr.title, scroll_key=f"detail:{pr.id}:title"))
         items.append(
             Metadata(
                 state="Draft" if pr.is_draft else "Open",
@@ -747,6 +834,7 @@ class MonitorApp:
                 deletions=pr.deletions,
                 labels=tuple(Label(lbl.name, lbl.swatch_hex) for lbl in pr.labels),
                 total_labels=pr.total_labels,
+                scroll_key=f"detail:{pr.id}:metadata",
             )
         )
         items.append(
@@ -761,26 +849,28 @@ class MonitorApp:
                 failed_more=pr.checks.failed_more,
                 pending_checks=tuple(CheckItem("pending", name) for name in pr.checks.pending_names),
                 pending_more=pr.checks.pending_more,
+                scroll_key=f"detail:{pr.id}:checks",
             )
         )
-        items.append(Button("Open on GitHub", action="open_url", variant="primary", url=pr.url, payload=pr.url))
-        items.append(Description(parse_markdown(pr.body)))
+        items.append(
+            Button(
+                "Open on GitHub",
+                action="open_url",
+                variant="primary",
+                url=pr.url,
+                payload=pr.url,
+                scroll_key=f"detail:{pr.id}:button",
+            )
+        )
+        items.append(self._description_for(pr))
         return items
 
     def view(self, ctx: LoopContext) -> Page:
-        if self._static_items is not None:
-            return Page(
-                header=Header(actions=[Button("Refresh", action="refresh", variant="secondary")]),
-                narrow=Viewport(children=self._static_items, scroll=self._list_scroll, region_id="main"),
-                wide=Columns(
-                    left=Viewport(children=self._static_items, scroll=self._list_scroll, region_id="list"),
-                    right=Viewport(children=self._static_detail_items, scroll=self._detail_scroll, region_id="detail"),
-                    focus="list",
-                ),
-            )
-
         now = self._now_fn()
         layout = layout_for(ctx.cols, ctx.rows)
+        if layout in ("narrow", "wide"):
+            self._last_non_small = layout
+        self._layout_dirty = False
         is_wide = layout == "wide"
         banner = (
             Message(self._config_result.error, tone="warning", gap="row")
@@ -791,6 +881,7 @@ class MonitorApp:
 
         if not is_wide and self._narrow_page == "detail" and self._detail_pr is not None:
             pr = self._detail_pr
+            self._sync_detail_scroll_owner(pr)
             header = Header(
                 repository=pr.repo_with_number,
                 back=Button("Back", action="back", variant="secondary"),
@@ -812,6 +903,7 @@ class MonitorApp:
         if is_wide:
             left_children = self.build_pr_list_components(wide=True, now=now)
             shown_pr = self._shown_detail_pr()
+            self._sync_detail_scroll_owner(shown_pr)
             right_children = (
                 self.build_detail_components(shown_pr, wide=True, gone=self._detail_gone, now=now)
                 if shown_pr is not None

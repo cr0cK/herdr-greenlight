@@ -672,6 +672,36 @@ def test_pending_wake_does_not_hide_a_key(pty_terminal):
     assert ready == (True, True)
 
 
+def test_signal_landing_just_before_the_wait_still_ends_it(pty_terminal, monkeypatch):
+    _, _, term = pty_terminal
+    monkeypatch.setattr(term, "wake", lambda: None)  # Python has not run the handler yet.
+    before = signal.set_wakeup_fd(-1)
+    signal.set_wakeup_fd(before)
+    term.enter()
+    os.kill(os.getpid(), signal.SIGWINCH)
+    assert term.wait_readable(1.0) == (False, True)
+    term.restore()
+    after = signal.set_wakeup_fd(before)
+    assert after == before
+
+
+def test_signal_during_the_cleanup_does_not_cut_it_short(pty_terminal, monkeypatch):
+    _, _, term = pty_terminal
+    default = signal.getsignal(signal.SIGHUP)
+    handlers: list[object] = []
+
+    class SlowStop:
+        def on_start(self, ctx: LoopContext) -> None:
+            ctx.quit(0)
+
+        def on_stop(self) -> None:
+            handlers.append(signal.getsignal(signal.SIGHUP))
+
+    assert run_loop(SlowStop(), terminal=term) == 0
+    assert handlers == [term._on_stop_signal]
+    assert signal.getsignal(signal.SIGHUP) == default
+
+
 def test_stop_signal_during_a_failing_cleanup_waits_for_no_key(pty_terminal, monkeypatch):
     _, _, term = pty_terminal
     monkeypatch.setattr("sys.stderr", io.StringIO())
@@ -789,3 +819,85 @@ def test_stop_signal_wins_over_writing_the_error(pty_terminal, monkeypatch):
 
     assert run_loop(Failing(), terminal=term) == 128 + signal.SIGTERM
     assert stderr.getvalue() == ""
+
+
+def test_scroll_state_generic_reveal_include_above_and_immediate_bounds():
+    # ScrollState.reveal accepts a generic include_above key instead of hardcoding index 1 / "heading:".
+    # reveal updates offset immediately so subsequent is_key_below_viewport calls see new bounds.
+    state = ScrollState()
+    children = [
+        Message("banner", scroll_key="banner"),
+        Message("section-header", scroll_key="sec:one"),
+        Message("row-a\nrow-a2\nrow-a3", scroll_key="item:a"),
+        Message("row-b\nrow-b2\nrow-b3", scroll_key="item:b"),
+        Message("row-c\nrow-c2\nrow-c3", scroll_key="item:c"),
+        Message("row-d\nrow-d2\nrow-d3", scroll_key="item:d"),
+    ]
+    # Viewport height 6: banner(1) + sec(1) + item:a(3) + 1 row of item:b(3).
+    Viewport(children=children, scroll=state).draw(Grid(48, 6), 0, 0, 6, 48)
+    assert state.is_key_below_viewport("item:b") is True
+
+    # Calling reveal("item:b") updates logical offset immediately without waiting for a repaint.
+    state.reveal("item:b")
+    assert state.is_key_below_viewport("item:b") is False
+
+    # Scroll further down, then reveal item:a with include_above="sec:one" -> brings sec:one into view, not banner.
+    state.reveal("item:d")
+    assert state.offset > 2
+    state.reveal("item:a", include_above="sec:one")
+    g = Grid(48, 6)
+    Viewport(children=children, scroll=state).draw(g, 0, 0, 6, 48)
+    assert g.plain_rows()[0].strip() == "section-header"
+
+
+def test_description_scroll_anchor_survives_reflow_and_inserted_siblings():
+    # scrolling to a specific item inside Description keeps that exact line on resize and sibling insert.
+    from greenlight.markdown import parse_markdown
+    from greenlight.ui import Description
+
+    body = (
+        "## What changed\n\n"
+        "Closing a split used to send the cursor to the first line. "
+        "Now the *surviving* pane keeps its **last cursor position**.\n\n"
+        "## How to test\n\n"
+        "1. Open a file and jump to line 24.\n"
+        "2. Run `:split` and close the new pane.\n"
+        "3. Check that the cursor stays on line 24.\n\n"
+        "## Coverage\n\n"
+        "- [x] Horizontal and vertical splits\n"
+        "- [x] Nested panes\n"
+        "- [ ] Restore after reopening a session\n\n"
+        "## Notes\n\n"
+        "Line one.\n\nLine two.\n\nLine three.\n"
+    )
+    desc = Description(parse_markdown(body), scroll_key="detail:desc")
+    state = ScrollState()
+    narrow_children = [Message("Title", scroll_key="detail:title"), desc]
+
+    # Measure at 48x8 and find the exact row containing "2. Run :split".
+    full_h = sum(c.measure(48) for c in narrow_children)
+    probe = Grid(48, full_h)
+    Viewport(children=narrow_children).draw(probe, 0, 0, full_h, 48)
+    target_row = next(i for i, line in enumerate(probe.plain_rows()) if "2. Run :split" in line)
+
+    reg = Viewport(children=narrow_children, scroll=state).draw(Grid(48, 8), 0, 0, 8, 48)
+    state.scroll_to(target_row, reg)
+    g_before = Grid(48, 8)
+    Viewport(children=narrow_children, scroll=state).draw(g_before, 0, 0, 8, 48)
+    assert "2. Run :split" in g_before.plain_rows()[0]
+
+    # Insert a heading AND warning before Title and widen to 60 cols (reflowing paragraph 1).
+    wide_children = [
+        Heading("reed #284", scroll_key="detail:heading"),
+        Message(
+            "No longer in the list: merged, closed or filtered out.",
+            tone="warning",
+            gap="row",
+            scroll_key="detail:gone",
+        ),
+        Message("Title", scroll_key="detail:title"),
+        desc,
+    ]
+    g_after = Grid(60, 8)
+    Viewport(children=wide_children, scroll=state).draw(g_after, 0, 0, 8, 60)
+    assert "2. Run :split" in g_after.plain_rows()[0]

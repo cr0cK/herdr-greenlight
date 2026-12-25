@@ -6,13 +6,16 @@ import contextlib
 import json
 import os
 import tempfile
-from collections.abc import Mapping, Sequence
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from greenlight.prs import PrSnapshot, snapshot_from_dict, snapshot_to_dict
 
 PRS_FILENAME = "prs.json"
+DEFAULT_CLOSE_TIMEOUT_S = 5.0
 
 
 def state_dir_from_env(env: Mapping[str, str] | None = None) -> Path | None:
@@ -29,7 +32,7 @@ def read_json_file(path: Path) -> Any | None:
     try:
         text = path.read_text(encoding="utf-8")
         return json.loads(text)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
 
 
@@ -112,3 +115,84 @@ def clear_pr_snapshot(state_dir: Path | None) -> None:
         return
     with contextlib.suppress(OSError):
         (state_dir / PRS_FILENAME).unlink()
+
+
+class SnapshotWriter:
+    """Single-worker background writer: off the event loop, last write wins, clean shutdown."""
+
+    def __init__(
+        self,
+        state_dir: Path | None,
+        *,
+        writer: Callable[[Path | None, PrSnapshot], bool] | None = None,
+        close_timeout_s: float = DEFAULT_CLOSE_TIMEOUT_S,
+    ) -> None:
+        self._state_dir = state_dir
+        self._writer = writer
+        self._close_timeout_s = close_timeout_s
+        self._cond = threading.Condition()
+        self._pending: PrSnapshot | None = None
+        self._in_flight = False
+        self._closed = False
+        self._thread: threading.Thread | None = None
+
+    def schedule(self, snapshot: PrSnapshot) -> None:
+        """Queue `snapshot` for background persistence; newer snapshots supersede pending ones."""
+        if self._state_dir is None:
+            return
+        with self._cond:
+            if self._closed:
+                return
+            self._pending = snapshot
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="greenlight-store", daemon=True)
+                self._thread.start()
+            self._cond.notify_all()
+
+    def cancel_pending(self) -> None:
+        """Drop any queued snapshot not yet started (e.g. after filter change)."""
+        with self._cond:
+            self._pending = None
+            self._cond.notify_all()
+
+    def flush(self, timeout: float = DEFAULT_CLOSE_TIMEOUT_S) -> bool:
+        """Wait until all scheduled writes finish, returning True when idle."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        with self._cond:
+            while self._pending is not None or self._in_flight:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._cond.wait(timeout=remaining)
+            return True
+
+    def close(self, timeout: float | None = None) -> None:
+        """Stop accepting writes and wait up to `timeout` for any in-flight write to finish."""
+        wait_s = self._close_timeout_s if timeout is None else timeout
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+            thread = self._thread
+        if thread is not None:
+            thread.join(timeout=max(0.0, wait_s))
+
+    def _run(self) -> None:
+        while True:
+            with self._cond:
+                while self._pending is None and not self._closed:
+                    self._cond.wait()
+                if self._pending is None and self._closed:
+                    return
+                snapshot = self._pending
+                self._pending = None
+                self._in_flight = True
+
+            try:
+                fn = save_pr_snapshot if self._writer is None else self._writer
+                fn(self._state_dir, snapshot)
+            except Exception:
+                pass
+            finally:
+                with self._cond:
+                    self._in_flight = False
+                    self._cond.notify_all()

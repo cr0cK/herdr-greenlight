@@ -146,7 +146,8 @@ def run_loop(
 
     try:
         try:
-            with term:
+            term.enter()
+            try:
                 cols, rows = term.size()
                 ctx = LoopContext(term, cols, rows)
                 app.on_start(ctx)
@@ -226,9 +227,13 @@ def run_loop(
                                     break
 
                 return ctx._exit_code
+            finally:
+                term.restore(signals=False)
         finally:
-            # Run application cleanup before printing a traceback or waiting for a key.
+            # Run application cleanup before printing a traceback or waiting for a key, and before a
+            # second signal can end the process with its children still running.
             _stop_once()
+            term.restore_signals()
     except TerminalClosed:
         return 0 if term.stop_signal is None else 128 + term.stop_signal
     except Exception:
