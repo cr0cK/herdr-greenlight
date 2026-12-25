@@ -1,6 +1,6 @@
 ---
 code: MON
-status: active
+status: done
 version: v0.1
 created: 2026-12-24
 tracking: "#4"
@@ -474,8 +474,8 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
 
 ## 11. Mockup
 
-[`mockups/MON.html`](mockups/MON.html) draws the screen as a grid of cells, on the project's kit. Its
-additions are in `MON.kit.js`. The data is fictional. Narrow states are 48x40, wide ones 120x40.
+[`mockups/MON.html`](mockups/MON.html) draws the screen as a grid of cells, on the project's kit.
+The data is fictional. Narrow states are 48x40, wide ones 120x40.
 
 | State | Shows |
 |---|---|
