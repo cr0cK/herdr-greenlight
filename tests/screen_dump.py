@@ -71,6 +71,11 @@ Keep each workspace\u2019s history separate.
 ---
 
 The history is lost when herdr stops.
+
+| Tab | Kept | Notes |
+|---|--:|---|
+| Search | 50 | [Shared query](https://example.com/shared-query) |
+| Files | 200 | One list for each workspace, oldest first |
 """
 
 

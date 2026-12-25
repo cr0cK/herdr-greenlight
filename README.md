@@ -3,6 +3,16 @@
 A [herdr](https://herdr.dev) plugin that shows your open pull requests with their CI
 status and your coding agents' quotas in one terminal screen, on the desktop and on the phone.
 
+![The list of pull requests with the quotas, next to a pull request's detail](docs/images/desktop.png)
+
+On a narrow screen, the same in one column:
+
+<p>
+  <img src="docs/images/phone-list.png" width="32%" alt="Quotas and pull requests on a phone">
+  <img src="docs/images/phone-detail.png" width="32%" alt="A pull request's checks, labels and description on a phone">
+  <img src="docs/images/phone-settings.png" width="32%" alt="The settings on a phone">
+</p>
+
 ## Install
 
 Requires **herdr 0.9.5+**, **Python 3.10+** reachable as `python3` (standard library only), on Linux
@@ -68,10 +78,9 @@ ago. Press `r` or tap **Refresh** to read both quotas and pull requests.
 
 ## Phone
 
-[herdr-anywhere](https://github.com/cr0cK/herdr-anywhere) opens the `monitor` pane directly in a tab.
-The layout adapts to the screen width: single-column with large tap targets under 100 columns, two
-columns from 100 columns. Touch taps, drag-to-scroll (wheel events), and clickable OSC 8 links work
-without extra setup.
+Any phone terminal attached to herdr shows the screen. The layout adapts to the screen width:
+single-column with large tap targets under 100 columns, two columns from 100 columns. Touch taps,
+drag-to-scroll (wheel events), and clickable OSC 8 links work without extra setup.
 
 ## Development
 
