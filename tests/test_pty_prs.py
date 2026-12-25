@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from conftest import GL_SCRIPT
+from greenlight.browser import browser_command
 from greenlight.store import save_pr_snapshot
 from screen_dump import sample_snapshot
 
@@ -296,7 +297,7 @@ def test_pty_open_browser_present_missing_failing_and_no_display(spawn_pty, tmp_
     opened_log = tmp_path / "opened.log"
     _install_gh_sequence(bin_ok, tmp_path / "s1", [payload])
     _write_exe(
-        bin_ok / "xdg-open",
+        bin_ok / browser_command(),
         f"import sys\nopen({str(opened_log)!r}, 'a').write(sys.argv[1] + '\\n')\nsys.exit(0)\n",
     )
     pty1 = spawn_pty(
@@ -321,7 +322,7 @@ def test_pty_open_browser_present_missing_failing_and_no_display(spawn_pty, tmp_
     assert pty1.wait_exit() == 0
     assert copied not in bytes(pty1.buf)
 
-    # 2. Without browser binary (DISPLAY set, no xdg-open): `o` shows footer message.
+    # 2. Without browser binary (DISPLAY set, no launcher): `o` shows footer message.
     bin_no_browser = tmp_path / "bin-no-browser"
     _install_gh_sequence(bin_no_browser, tmp_path / "s2", [payload])
     pty2 = spawn_pty(
@@ -337,24 +338,25 @@ def test_pty_open_browser_present_missing_failing_and_no_display(spawn_pty, tmp_
     pty2.send(b"q")
     assert pty2.wait_exit() == 0
 
-    # 3. With browser binary present but NO display on Linux: click shows footer message.
-    pty3 = spawn_pty(
-        [sys.executable, str(GL_SCRIPT), "monitor"],
-        cols=120,
-        rows=24,
-        extra_env={"PATH": str(bin_ok), "DISPLAY": "", "WAYLAND_DISPLAY": ""},
-    )
-    pty3.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
-    pty3.clear_buffer()
-    pty3.send(b"\x1b[<0;70;18M\x1b[<0;70;18m")
-    pty3.wait_for(lambda b: said in b and copied in b)
-    pty3.send(b"q")
-    assert pty3.wait_exit() == 0
+    # 3. With browser binary present but NO display on Linux (macOS always has one): click shows footer message.
+    if sys.platform != "darwin":
+        pty3 = spawn_pty(
+            [sys.executable, str(GL_SCRIPT), "monitor"],
+            cols=120,
+            rows=24,
+            extra_env={"PATH": str(bin_ok), "DISPLAY": "", "WAYLAND_DISPLAY": ""},
+        )
+        pty3.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
+        pty3.clear_buffer()
+        pty3.send(b"\x1b[<0;70;18M\x1b[<0;70;18m")
+        pty3.wait_for(lambda b: said in b and copied in b)
+        pty3.send(b"q")
+        assert pty3.wait_exit() == 0
 
     # 4. With a browser that fails: the same, once it has failed.
     bin_fails = tmp_path / "bin-fails"
     _install_gh_sequence(bin_fails, tmp_path / "s4", [payload])
-    _write_exe(bin_fails / "xdg-open", "import sys\nsys.exit(3)\n")
+    _write_exe(bin_fails / browser_command(), "import sys\nsys.exit(3)\n")
     pty4 = spawn_pty(
         [sys.executable, str(GL_SCRIPT), "monitor"],
         cols=120,

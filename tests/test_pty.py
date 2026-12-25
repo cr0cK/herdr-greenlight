@@ -318,6 +318,11 @@ def test_pty_lone_esc_closes_plugin(spawn_pty):
     assert pty.termios_attrs() == pty.initial_termios
 
 
+def frame_ended(data: bytes, *, rows: int) -> bool:
+    """Whether the first frame came down to its last row: macOS delivers it in several reads."""
+    return b"\x1b[%d;1H" % rows in data and data.endswith(b"\x1b[0m")
+
+
 def test_pty_press_released_elsewhere_does_nothing(spawn_pty):
     script = (
         f"import sys\nsys.path.insert(0, {str(BIN_DIR)!r})\n"
@@ -340,7 +345,7 @@ def test_pty_press_released_elsewhere_does_nothing(spawn_pty):
         "sys.exit(run_loop(TapApp()))\n"
     )
     pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=20)
-    pty.wait_for(lambda b: b"IDLE" in b)
+    pty.wait_for(lambda b: b"IDLE" in b and frame_ended(b, rows=20))
 
     # Refresh button occupies right 13 cols (1-based cols 36..48), rows 1..3.
     # Press on Refresh (42, 2) and release at (5, 10) -> must NOT fire.
@@ -453,7 +458,12 @@ def test_pty_wide_char_cut_at_edge_and_escape_in_text_as_plain(spawn_pty):
 def test_pty_no_byte_written_when_nothing_changed(spawn_pty):
     pty = spawn_pty(cols=48, rows=20)
     pty.wait_for(
-        lambda b: b"gh was not found." in b and b"Install GitHub CLI" in b and b"agent found on this host." in b
+        lambda b: (
+            b"gh was not found." in b
+            and b"Install GitHub CLI" in b
+            and b"agent found on this host." in b
+            and frame_ended(b, rows=20)
+        )
     )
     pty.clear_buffer()
 

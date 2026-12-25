@@ -32,6 +32,13 @@ def _set_winsize(fd: int, cols: int, rows: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
+def tty_attrs(fd: int) -> list:
+    """Terminal attributes, without PENDIN: macOS sets it on leaving raw mode, until the next read."""
+    attrs = termios.tcgetattr(fd)
+    attrs[3] &= ~termios.PENDIN
+    return attrs
+
+
 class PtySession:
     """Managed subprocess running inside a real Unix pseudo-terminal."""
 
@@ -46,7 +53,7 @@ class PtySession:
         self.master_fd, slave_fd = pty.openpty()
         _set_winsize(slave_fd, cols, rows)
         _set_winsize(self.master_fd, cols, rows)
-        self.initial_termios = termios.tcgetattr(self.master_fd)
+        self.initial_termios = tty_attrs(self.master_fd)
         os.set_blocking(self.master_fd, False)
         self.buf = bytearray()
         try:
@@ -125,7 +132,7 @@ class PtySession:
         return bytes(self.buf[start_len:])
 
     def termios_attrs(self) -> list:
-        return termios.tcgetattr(self.master_fd)
+        return tty_attrs(self.master_fd)
 
     def is_raw(self) -> bool:
         return not (self.termios_attrs()[3] & termios.ICANON)
