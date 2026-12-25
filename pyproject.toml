@@ -1,6 +1,6 @@
 [project]
 name = "herdr-greenlight"
-version = "0.0.0"
+version = "0.1.0"
 description = "Your open pull requests and your coding agents' quotas in a herdr plugin, on the desktop and on the phone."
 requires-python = ">=3.10"
 
