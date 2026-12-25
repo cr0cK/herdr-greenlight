@@ -738,6 +738,12 @@ def test_screen_detail_green_48x40():
     exp.put(20, 2, "Keep each workspace\u2019s history separate.", S_FG)
     exp.put(22, 2, "─" * 44, S_MUTED)
     exp.put(24, 2, "The history is lost when herdr stops.", S_FG)
+    exp.put_runs(26, 2, [("Tab", S_STRONG), ("     ", S_FG), ("Kept", S_STRONG), ("  ", S_FG), ("Notes", S_STRONG)])
+    exp.put(27, 2, "─" * 44, S_MUTED)
+    exp.put(28, 2, "Search    50  ", S_FG)
+    exp.put(28, 16, "Shared query", S_LINK, "https://example.com/shared-query")
+    exp.put(29, 2, "Files    200  One list for each workspace,", S_FG)
+    exp.put(30, 16, "oldest first", S_FG)
     exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 

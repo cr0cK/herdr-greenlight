@@ -17,7 +17,7 @@ delivery is recorded as stamps in its tracking issue.
   `python3 bin/<script>.py` in the manifest, pytest with a stub `gh`, nothing personal in the code.
   Repository practices (hooks, CI, releases) come from the `new-repo` template instead.
 - **Design**: a terminal screen, drawn by the plugin in cells, on a desktop terminal and on the
-  phone through [herdr-anywhere](https://github.com/cr0cK/herdr-anywhere)'s `PLG` spec. `MON-P1`
+  phone through the `PLG` spec of the owner's phone app. `MON-P1`
   creates the design system: `bin/greenlight/ui/`, its components and `tokens.py`.
   - Mockups use a kit, `docs/specs/mockups/kit.js`: a page cannot render the target's components.
   - The target draws characters of one or two cells, 16 theme colors, 24-bit colors, bold, dim,

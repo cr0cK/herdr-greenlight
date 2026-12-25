@@ -15,6 +15,7 @@ EMPTY_DESCRIPTION = "No description."
 
 SpanRole = Literal["plain", "heading", "bold", "italic", "quote", "code", "link", "rule"]
 ListItemKind = Literal["unordered", "ordered", "task"]
+TableAlign = Literal["left", "center", "right"]
 
 
 @dataclass(frozen=True)
@@ -64,7 +65,11 @@ class CodeBlock:
 
 @dataclass(frozen=True)
 class TableBlock:
-    lines: tuple[str, ...]
+    """A row may hold fewer cells than the header: the missing ones are empty."""
+
+    header: tuple[tuple[InlineSpan, ...], ...]
+    aligns: tuple[TableAlign, ...]
+    rows: tuple[tuple[tuple[InlineSpan, ...], ...], ...]
     depth: int = 0
 
 
@@ -861,53 +866,130 @@ def _match_atx_heading(line: str) -> tuple[int, str] | None:
     return (hashes, content)
 
 
-def _is_table_separator(line: str) -> bool:
+def _split_table_cells(line: str) -> list[str]:
+    """Split a GFM table row into trimmed cell strings; `\\|` stays in the cell as `|`."""
+    stripped = line.strip()
+    if not stripped:
+        return []
+    n = len(stripped)
+    start = 1 if stripped[0] == "|" else 0
+    if start == n:
+        return []
+    end = n
+    if end > start and stripped[end - 1] == "|":
+        bs = 0
+        while end - 2 - bs >= start and stripped[end - 2 - bs] == "\\":
+            bs += 1
+        if bs % 2 == 0:
+            end -= 1
+
+    cells: list[str] = []
+    buf: list[str] = []
+    seg_start = start
+    i = start
+    while i < end:
+        pipe = stripped.find("|", i, end)
+        if pipe == -1:
+            buf.append(stripped[seg_start:end])
+            break
+        bs = 0
+        while pipe - 1 - bs >= start and stripped[pipe - 1 - bs] == "\\":
+            bs += 1
+        if bs % 2 == 1:
+            buf.append(stripped[seg_start : pipe - 1])
+            buf.append("|")
+            seg_start = pipe + 1
+            i = pipe + 1
+        else:
+            buf.append(stripped[seg_start:pipe])
+            cells.append("".join(buf).strip())
+            buf.clear()
+            seg_start = pipe + 1
+            i = pipe + 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def _parse_table_separator(line: str) -> tuple[TableAlign, ...] | None:
+    """Parse a GFM table delimiter row into per-column alignments, or None if invalid."""
     stripped = line.strip()
     if not stripped or "-" not in stripped:
-        return False
+        return None
     if stripped.startswith("|"):
         stripped = stripped[1:]
     if stripped.endswith("|"):
         stripped = stripped[:-1]
     if not stripped:
-        return False
-    cells = stripped.split("|")
-    for cell in cells:
+        return None
+    aligns: list[TableAlign] = []
+    for cell in stripped.split("|"):
         part = cell.strip()
         if not part:
-            return False
-        if part.startswith(":"):
+            return None
+        left = part.startswith(":")
+        right = part.endswith(":")
+        if left:
             part = part[1:]
-        if part.endswith(":"):
+        if right:
             part = part[:-1]
         if not part or any(c != "-" for c in part):
-            return False
-    return True
+            return None
+        if left and right:
+            aligns.append("center")
+        elif right:
+            aligns.append("right")
+        else:
+            aligns.append("left")
+    return tuple(aligns)
+
+
+def _match_table_start(
+    rel_line: str, lines: list[str], line_idx: int, base_indent: int
+) -> tuple[list[str], tuple[TableAlign, ...]] | None:
+    """Return `(header_cells, aligns)` if `lines[line_idx]` and the next line start a GFM table."""
+    if line_idx + 1 >= len(lines):
+        return None
+    if _expand_leading_indent(rel_line)[0] > 3 or _starts_simple_block(rel_line):
+        return None
+    sep_raw = lines[line_idx + 1]
+    if not sep_raw.strip():
+        return None
+    if base_indent > 0 and _expand_leading_indent(sep_raw)[0] < base_indent:
+        return None
+    sep_line = _strip_indent_columns(sep_raw, base_indent)
+    if _expand_leading_indent(sep_line)[0] > 3:
+        return None
+    if "|" not in rel_line and "|" not in sep_line:
+        return None
+    if "|" not in sep_line and _SETEXT_RE.match(sep_line.strip()):
+        return None
+    aligns = _parse_table_separator(sep_line)
+    if aligns is None:
+        return None
+    header_cells = _split_table_cells(_drop_closed_comments(rel_line))
+    if len(header_cells) != len(aligns):
+        return None
+    return header_cells, aligns
+
+
+def _starts_simple_block(rel_line: str) -> bool:
+    return (
+        _parse_fence_open(rel_line) is not None
+        or _match_list_marker(rel_line) is not None
+        or _match_atx_heading(rel_line) is not None
+        or _RULE_RE.match(rel_line) is not None
+        or _QUOTE_RE.match(rel_line) is not None
+        or _HTML_HEADING_RE.match(rel_line) is not None
+        or _BLOCK_WRAPPER_RE.match(rel_line) is not None
+        or _SUMMARY_RE.match(rel_line) is not None
+    )
 
 
 def _starts_block_in_item(rel_line: str, lines: list[str], line_idx: int, content_indent: int) -> bool:
     """Return True if `rel_line` starts a child block rather than continuing a list item's text."""
-    if _parse_fence_open(rel_line) is not None or _opens_comment(rel_line):
+    if _opens_comment(rel_line) or _starts_simple_block(rel_line):
         return True
-    if _match_list_marker(rel_line) is not None:
-        return True
-    if _match_atx_heading(rel_line) is not None:
-        return True
-    if _RULE_RE.match(rel_line) is not None:
-        return True
-    if _QUOTE_RE.match(rel_line) is not None:
-        return True
-    if _HTML_HEADING_RE.match(rel_line) is not None:
-        return True
-    if _BLOCK_WRAPPER_RE.match(rel_line) is not None:
-        return True
-    if _SUMMARY_RE.match(rel_line) is not None:
-        return True
-    return (
-        "|" in rel_line
-        and line_idx + 1 < len(lines)
-        and _is_table_separator(_strip_indent_columns(lines[line_idx + 1], content_indent))
-    )
+    return _match_table_start(rel_line, lines, line_idx, content_indent) is not None
 
 
 def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTERS) -> tuple[MarkdownBlock, ...]:
@@ -1067,25 +1149,25 @@ def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTER
                 blocks.append(QuoteBlock(spans=spans, depth=block_depth))
             continue
 
-        # MON §6: a table keeps its source text.
-        if (
-            "|" in rel_line
-            and idx + 1 < total_lines
-            and _is_table_separator(_strip_indent_columns(lines[idx + 1], base_indent))
-        ):
+        table_start = _match_table_start(rel_line, lines, idx, base_indent)
+        if table_start is not None:
             _flush_paragraph()
-            table_lines = [_drop_closed_comments(rel_line), _strip_indent_columns(lines[idx + 1], base_indent)]
+            header_raw, aligns = table_start
+            col_count = len(aligns)
+            header = tuple(parse_inline(cell) for cell in header_raw)
+            body_rows: list[tuple[tuple[InlineSpan, ...], ...]] = []
             idx += 2
             while idx < total_lines and lines[idx].strip():
                 t_indent, _ = _expand_leading_indent(lines[idx])
                 if t_indent < base_indent:
                     break
                 t_rel = _strip_indent_columns(lines[idx], base_indent)
-                if "|" not in t_rel:
+                if _opens_comment(t_rel) or _starts_simple_block(t_rel):
                     break
-                table_lines.append(_drop_closed_comments(t_rel))
+                raw_cells = _split_table_cells(_drop_closed_comments(t_rel))
+                body_rows.append(tuple(parse_inline(cell) for cell in raw_cells[:col_count]))
                 idx += 1
-            blocks.append(TableBlock(lines=tuple(table_lines), depth=block_depth))
+            blocks.append(TableBlock(header=header, aligns=aligns, rows=tuple(body_rows), depth=block_depth))
             continue
 
         lm = _match_list_marker(rel_line)

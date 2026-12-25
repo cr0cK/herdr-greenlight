@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar, Literal, Protocol
@@ -15,6 +16,7 @@ from greenlight.markdown import (
     ParagraphBlock,
     QuoteBlock,
     RuleBlock,
+    TableAlign,
     TableBlock,
     TruncatedBlock,
 )
@@ -55,6 +57,7 @@ from greenlight.ui.tokens import (
     MIN_COLS,
     MIN_ROWS,
     MIN_SETTINGS_TAP_ROWS,
+    MIN_TABLE_COLUMN,
     MIN_TAP_COLS,
     MIN_TAP_ROWS,
     MINUS_SIGN,
@@ -73,6 +76,8 @@ from greenlight.ui.tokens import (
     SETTINGS_WIDTH,
     SIGN_WIDTH,
     STATUS_META,
+    TABLE_COL_GAP,
+    TABLE_LIST_HEADER_DIVISOR,
     TASK_CHECKED_MARKER,
     TASK_UNCHECKED_MARKER,
     WIDE_BREAKPOINT,
@@ -1241,6 +1246,241 @@ def _to_text_spans(spans: Sequence[InlineSpan], safe_urls: dict[str, str]) -> li
 
 _DescRow = tuple[int, str, Style, list[TextSpan]]
 _DescAnchor = tuple[str, int, int]
+_TABLE_ROW_ANCHOR_STRIDE = 100_000
+
+
+def _text_width(text: str) -> int:
+    return len(text) if text.isascii() and text.isprintable() else display_width(text)
+
+
+def _header_text_spans(spans: Sequence[InlineSpan], safe_urls: dict[str, str]) -> list[TextSpan]:
+    return [
+        TextSpan(s.text, s.variant if s.variant in ("code", "link") else "bold", s.url)
+        for s in _to_text_spans(spans, safe_urls)
+    ]
+
+
+def _cell_is_nonempty(cell: Sequence[InlineSpan]) -> bool:
+    for s in cell:
+        t = s.text
+        if t.isascii() and t.isprintable():
+            if t.strip():
+                return True
+        elif sanitize(t, multiline=True).strip():
+            return True
+    return False
+
+
+def _cell_widths(spans: Sequence[InlineSpan]) -> tuple[int, int]:
+    """The widths of a cell's widest line and of the narrowest column it wraps in without cutting a word."""
+    text = "".join(span.text for span in spans)
+    if not text.isascii() or not text.isprintable():
+        text = sanitize(text, multiline=True)
+    natural = max((_text_width(line.strip(" ")) for line in text.split("\n")), default=0)
+    if natural <= MIN_TABLE_COLUMN:
+        return natural, natural
+    return natural, max(
+        MIN_TABLE_COLUMN, max((_text_width(word) for line in text.split("\n") for word in line.split(" ")), default=0)
+    )
+
+
+def _fit_column_widths(natural: list[int], floors: list[int], budget: int) -> list[int]:
+    """Narrow the widest columns evenly until they fit `budget`, none under its floor (`sum(floors) <= budget`)."""
+
+    def capped(cap: int) -> list[int]:
+        return [min(width, max(floor, cap)) for width, floor in zip(natural, floors, strict=True)]
+
+    low, high = 0, max(natural)
+    while low < high:
+        cap = (low + high + 1) // 2
+        if sum(capped(cap)) <= budget:
+            low = cap
+        else:
+            high = cap - 1
+    widths = capped(low)
+    spare = budget - sum(widths)
+    for idx, width in enumerate(widths):
+        if spare and width == low and width < natural[idx]:
+            widths[idx] += 1
+            spare -= 1
+    return widths
+
+
+def _wrap_table_cell(spans: list[TextSpan], col_w: int) -> list[list[TextSpan]]:
+    if not spans or col_w <= 0:
+        return [[]]
+    if len(spans) == 1:
+        s0 = spans[0]
+        text = s0.text
+        if (
+            text
+            and text.isascii()
+            and text.isprintable()
+            and len(text) <= col_w
+            and "  " not in text
+            and text.strip() == text
+            and not (s0.url and " " in text)
+        ):
+            return [spans]
+    return [line for line, _ in _wrap_styled_spans(spans, col_w, col_w)]
+
+
+def _assemble_table_row(
+    cell_lines: list[list[list[TextSpan]]],
+    col_widths: list[int],
+    aligns: Sequence[TableAlign],
+    indent: int,
+    fg: Style,
+) -> list[_DescRow]:
+    row_height = max((len(lines) for lines in cell_lines), default=1)
+    out: list[_DescRow] = []
+    for r_line in range(row_height):
+        row_spans: list[TextSpan] = []
+        pending_spaces = 0
+        for c, col_w in enumerate(col_widths):
+            if c > 0:
+                pending_spaces += TABLE_COL_GAP
+            lines = cell_lines[c]
+            spans = lines[r_line] if r_line < len(lines) else []
+            if not spans:
+                pending_spaces += col_w
+                continue
+            line_w = sum(_text_width(s.text) for s in spans)
+            pad = max(0, col_w - line_w)
+            align = aligns[c] if c < len(aligns) else "left"
+            if align == "right":
+                left_pad, right_pad = pad, 0
+            elif align == "center":
+                left_pad = pad // 2
+                right_pad = pad - left_pad
+            else:
+                left_pad, right_pad = 0, pad
+            pending_spaces += left_pad
+            if pending_spaces > 0:
+                row_spans.append(TextSpan(" " * pending_spaces, "plain"))
+                pending_spaces = 0
+            row_spans.extend(spans)
+            pending_spaces += right_pad
+        out.append((indent, "", fg, row_spans))
+    return out
+
+
+def _layout_table_block(
+    block: TableBlock,
+    block_idx: int,
+    usable: int,
+    safe_urls: dict[str, str],
+) -> tuple[list[_DescRow], list[_DescAnchor]]:
+    fg = style_for("fg")
+    muted = style_for("muted")
+    indent = min(max(0, block.depth), MAX_LIST_DEPTH) * LIST_INDENT_STEP
+    inner_w = max(1, usable - indent)
+    ncols = len(block.header)
+    if ncols == 0:
+        return [], []
+
+    gaps = TABLE_COL_GAP * (ncols - 1)
+    col_ids = tuple(range(ncols))
+
+    sizes = [_cell_widths(cell) for cell in block.header]
+    natural, floors = [size[0] for size in sizes], [size[1] for size in sizes]
+    can_columns = sum(floors) + gaps <= inner_w
+    if can_columns:
+        for row in block.rows:
+            for c in itertools.compress(col_ids, row):
+                width, floor = _cell_widths(row[c])
+                natural[c] = max(natural[c], width)
+                floors[c] = max(floors[c], floor)
+        can_columns = sum(floors) + gaps <= inner_w
+
+    out: list[_DescRow] = []
+    anchors: list[_DescAnchor] = []
+
+    if can_columns:
+        col_widths = _fit_column_widths(natural, floors, inner_w - gaps)
+        header_lines = [
+            _wrap_table_cell(_header_text_spans(block.header[c], safe_urls), col_widths[c]) for c in range(ncols)
+        ]
+        h_rows = _assemble_table_row(header_lines, col_widths, block.aligns, indent, fg)
+        for k, desc_row in enumerate(h_rows):
+            out.append(desc_row)
+            anchors.append(("block", block_idx, min(k, _TABLE_ROW_ANCHOR_STRIDE - 2)))
+        table_w = sum(col_widths) + gaps
+        if table_w > 0:
+            out.append((indent, "", muted, [TextSpan(RULE_CHAR * table_w, "rule")]))
+            anchors.append(("block", block_idx, min(len(h_rows), _TABLE_ROW_ANCHOR_STRIDE - 1)))
+
+        for r_idx, row in enumerate(block.rows):
+            base = (r_idx + 1) * _TABLE_ROW_ANCHOR_STRIDE
+            cell_lines = [
+                _wrap_table_cell(_to_text_spans(row[c], safe_urls), col_widths[c]) if c < len(row) and row[c] else [[]]
+                for c in range(ncols)
+            ]
+            b_rows = _assemble_table_row(cell_lines, col_widths, block.aligns, indent, fg)
+            for k, desc_row in enumerate(b_rows):
+                out.append(desc_row)
+                anchors.append(("block", block_idx, base + min(k, _TABLE_ROW_ANCHOR_STRIDE - 2)))
+        return out, anchors
+
+    if not any(_cell_is_nonempty(cell) for row in block.rows for cell in row):
+        for c, h_cell in enumerate(block.header):
+            h_spans = _header_text_spans(h_cell, safe_urls)
+            wrapped = _wrap_styled_spans(h_spans, inner_w, inner_w)
+            base = c * _TABLE_ROW_ANCHOR_STRIDE
+            for k, (line, _) in enumerate(wrapped):
+                out.append((indent, "", fg, line))
+                anchors.append(("block", block_idx, base + min(k, _TABLE_ROW_ANCHOR_STRIDE - 2)))
+        return out, anchors
+
+    header_labels = [sanitize("".join(s.text for s in cell), multiline=False).strip() for cell in block.header]
+    raw_max_label = max((_text_width(lbl) for lbl in header_labels), default=0)
+    if raw_max_label > 0 and inner_w > TABLE_COL_GAP + 1:
+        label_cap = min(max(1, inner_w // TABLE_LIST_HEADER_DIVISOR), inner_w - TABLE_COL_GAP - 1)
+        label_col_w = min(raw_max_label, label_cap)
+        prefix_w = label_col_w + TABLE_COL_GAP
+        val_w = max(1, inner_w - prefix_w)
+        header_prefixes = [
+            (shown := truncate_visible(lbl, label_col_w))
+            + " " * (max(0, label_col_w - _text_width(shown)) + TABLE_COL_GAP)
+            for lbl in header_labels
+        ]
+    else:
+        prefix_w = 0
+        val_w = inner_w
+        header_prefixes = [""] * ncols
+
+    cont_indent = indent + prefix_w
+    emitted_row = False
+    last_row_base = 0
+    for r_idx, row in enumerate(block.rows):
+        base = (r_idx + 1) * _TABLE_ROW_ANCHOR_STRIDE
+        row_lines: list[_DescRow] = []
+        row_anchors: list[_DescAnchor] = []
+        sub = 0
+        for c in itertools.compress(col_ids, row):
+            cell = row[c]
+            if not _cell_is_nonempty(cell):
+                continue
+            cell_spans = _to_text_spans(cell, safe_urls)
+            wrapped = _wrap_table_cell(cell_spans, val_w)
+            prefix = header_prefixes[c]
+            for line_idx, line in enumerate(wrapped):
+                if line_idx == 0 and prefix:
+                    row_lines.append((indent, prefix, muted, line))
+                else:
+                    row_lines.append((cont_indent, "", fg, line))
+                row_anchors.append(("block", block_idx, base + min(sub, _TABLE_ROW_ANCHOR_STRIDE - 2)))
+                sub += 1
+        if not row_lines:
+            continue
+        if emitted_row:
+            out.append((indent, "", fg, []))
+            anchors.append(("block", block_idx, last_row_base + _TABLE_ROW_ANCHOR_STRIDE - 1))
+        out.extend(row_lines)
+        anchors.extend(row_anchors)
+        emitted_row = True
+        last_row_base = base
+    return out, anchors
 
 
 @dataclass(frozen=True)
@@ -1332,15 +1572,7 @@ class Description:
             return out, anchors
 
         if isinstance(block, TableBlock):
-            indent = min(max(0, block.depth), MAX_LIST_DEPTH) * LIST_INDENT_STEP
-            inner_w = max(1, usable - indent)
-            out = []
-            anchors = []
-            for line_idx, raw_line in enumerate(block.lines):
-                clean = sanitize(raw_line)
-                out.append((indent, "", fg, [TextSpan(truncate_visible(clean, inner_w), "plain")]))
-                anchors.append(("block", block_idx, line_idx))
-            return out, anchors
+            return _layout_table_block(block, block_idx, usable, safe_urls)
 
         if isinstance(block, RuleBlock):
             indent = min(max(0, block.depth), MAX_LIST_DEPTH) * LIST_INDENT_STEP

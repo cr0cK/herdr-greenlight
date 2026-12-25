@@ -57,7 +57,13 @@ x = "<!-- literal inside fence -->"
     assert any(isinstance(b, ListItemBlock) and b.kind == "task" and b.checked is False for b in blocks)
     assert any(isinstance(b, QuoteBlock) and b.spans[0].text == "Quoted line" for b in blocks)
     assert any(isinstance(b, CodeBlock) and "<!-- literal inside fence -->" in b.lines[0] for b in blocks)
-    assert any(isinstance(b, TableBlock) and b.lines[0] == "| Col A | Col B |" for b in blocks)
+    assert any(
+        isinstance(b, TableBlock)
+        and b.header == ((markdown_mod.InlineSpan("Col A"),), (markdown_mod.InlineSpan("Col B"),))
+        and b.aligns == ("left", "left")
+        and b.rows == (((markdown_mod.InlineSpan("1"),), (markdown_mod.InlineSpan("2"),)),)
+        for b in blocks
+    )
     assert any(isinstance(b, RuleBlock) for b in blocks)
 
     # Render and inspect visible text.
@@ -68,7 +74,8 @@ x = "<!-- literal inside fence -->"
     assert "<span>" not in plain
     assert "kept text" in plain
     assert "[image: screenshot]" in plain
-    assert "| Col A | Col B |" in plain
+    assert "Col A  Col B" in plain
+    assert "| Col A | Col B |" not in plain
     assert "│ Quoted line" in plain
     assert "─" * 76 in plain
     assert any(t.link == "https://example.com/docs" and t.kind == "inline_link" for t in grid.targets)
@@ -434,7 +441,13 @@ def test_markdown_comment_ends_where_its_paragraph_does() -> None:
         "a  b c  d"
     )
     table = parse_markdown("| a <!-- hidden --> | b |\n|---|---|\n| 1 | 2 <!-- hidden --> |")
-    assert table == (TableBlock(lines=("| a  | b |", "|---|---|", "| 1 | 2  |")),)
+    assert table == (
+        TableBlock(
+            header=((markdown_mod.InlineSpan("a"),), (markdown_mod.InlineSpan("b"),)),
+            aligns=("left", "left"),
+            rows=(((markdown_mod.InlineSpan("1"),), (markdown_mod.InlineSpan("2"),)),),
+        ),
+    )
 
 
 def test_markdown_code_fence_on_the_line_of_a_list_marker() -> None:
@@ -473,3 +486,336 @@ def test_markdown_unclosed_angle_link_keeps_the_link_after_it() -> None:
     spans = parse_markdown("[a](<bad[b](<https://example.com>)")[0].spans
     assert "".join(s.text for s in spans) == "[a](<badb"
     assert spans[-1].url == "https://example.com"
+
+
+def test_markdown_table_parsing_gfm_rules() -> None:
+    span = markdown_mod.InlineSpan
+
+    # Alignments, inline parsing, escaped pipes (including inside code spans), unescaped pipe inside backticks,
+    # missing cells padded and extra cells dropped.
+    body = (
+        "| Left | Center | Right | `Code` |\n"
+        "|:---|:---:|---:|---|\n"
+        "| a \\| b | `x \\| y` | **bold**<br>line2 | &amp; |\n"
+        "| short |\n"
+        "| 1 | 2 | 3 | 4 | dropped |\n"
+        "| `a | b` | c | d |\n"
+    )
+    blocks = parse_markdown(body)
+    assert len(blocks) == 1
+    table = blocks[0]
+    assert isinstance(table, TableBlock)
+    assert table.aligns == ("left", "center", "right", "left")
+    assert table.header == (
+        (span("Left"),),
+        (span("Center"),),
+        (span("Right"),),
+        (span("Code", "code"),),
+    )
+    assert table.rows[0] == (
+        (span("a | b"),),
+        (span("x | y", "code"),),
+        (span("bold", "bold"), span("\nline2")),
+        (span("&"),),
+    )
+    assert table.rows[1] == ((span("short"),),)
+    assert table.rows[2] == ((span("1"),), (span("2"),), (span("3"),), (span("4"),))
+    # Unescaped `|` inside backticks splits the cell.
+    assert table.rows[3] == ((span("`a"),), (span("b`"),), (span("c"),), (span("d"),))
+
+    # Optional outer pipes.
+    no_outer = parse_markdown("Fix | Spec\n--- | ---:\n#1 | ok")
+    assert no_outer == (
+        TableBlock(
+            header=((span("Fix"),), (span("Spec"),)),
+            aligns=("left", "right"),
+            rows=(((span("#1"),), (span("ok"),)),),
+        ),
+    )
+
+    # Separator with a different cell count is NOT a table (stays a paragraph, and inside a list item stays item text).
+    mismatch = parse_markdown("| A | B |\n|---|\n| 1 | 2 |")
+    assert [type(b) for b in mismatch] == [ParagraphBlock]
+    list_mismatch = parse_markdown("- Intro\n  | A | B |\n  |---|\n")
+    assert [type(b) for b in list_mismatch] == [ListItemBlock]
+    assert "| A | B |" in "".join(s.text for s in list_mismatch[0].spans)
+
+    # Table inside a list item carries semantic depth and renders indented.
+    in_list = parse_markdown("- Summary\n  | A | B |\n  |---|---|\n  | 1 | 2 |\n")
+    assert [type(b) for b in in_list] == [ListItemBlock, TableBlock]
+    assert in_list[1].depth == 1
+    grid = Grid(48, 10)
+    Description(in_list).draw(grid, 0, 0, 48)
+    plain_rows = grid.plain_rows()
+    header_row = next(r for r in plain_rows if "A  B" in r)
+    assert header_row.index("A  B") == tokens.INSET_X + tokens.LIST_INDENT_STEP
+
+
+def test_markdown_table_columns_at_56_cols_with_links_and_header_styles() -> None:
+    url = "https://github.com/example/repo/blob/main/docs/specs/AUT.md"
+    body = f"| Fix | Spec | Tracking |\n|---|---|---|\n| Closes #244 | [`docs/specs/AUT.md`]({url}) | #244 |"
+    blocks = parse_markdown(body)
+    grid = Grid(56, 10)
+    Description(blocks).draw(grid, 0, 0, 56)
+    rows = grid.plain_rows()
+
+    header_idx = next(i for i, r in enumerate(rows) if "Fix" in r)
+    rule_idx = header_idx + 1
+    body_idx = header_idx + 2
+
+    # All three cells appear in full, no vertical pipes, 2-space column gaps.
+    assert rows[header_idx].strip() == "Fix          Spec               Tracking"
+    assert rows[rule_idx].strip() == tokens.RULE_CHAR * 40
+    assert rows[body_idx].strip() == "Closes #244  docs/specs/AUT.md  #244"
+
+    # Header text is bold, separator line is dim.
+    fix_col = rows[header_idx].index("Fix")
+    assert grid.cells[header_idx][fix_col].style == tokens.style_for("strong")
+    assert grid.cells[rule_idx][fix_col].style == tokens.style_for("muted")
+
+    # Link's OSC 8 URL and hit target cover ONLY `docs/specs/AUT.md`, never padding or neighbours.
+    link_start = rows[body_idx].index("docs/specs/AUT.md")
+    link_end = link_start + len("docs/specs/AUT.md")
+    for c in range(grid.cols):
+        cell = grid.cells[body_idx][c]
+        if link_start <= c < link_end:
+            assert cell.link == url
+            assert cell.style == tokens.style_for("code")
+        else:
+            assert cell.link == ""
+    assert len(grid.targets) == 1
+    target = grid.targets[0]
+    assert (target.row, target.col, target.cols, target.link, target.kind) == (
+        body_idx,
+        link_start,
+        len("docs/specs/AUT.md"),
+        url,
+        "inline_link",
+    )
+
+    # Code and link inside a header keep their own style while plain header text is bold.
+    h_url = "https://example.com/spec"
+    hdr_blocks = parse_markdown(f"| Plain | `Code` | [Link]({h_url}) |\n|---|---|---|\n| 1 | 2 | 3 |")
+    hdr_grid = Grid(56, 8)
+    Description(hdr_blocks).draw(hdr_grid, 0, 0, 56)
+    hdr_rows = hdr_grid.plain_rows()
+    h_row = next(i for i, r in enumerate(hdr_rows) if "Plain" in r)
+    assert hdr_grid.cells[h_row][hdr_rows[h_row].index("Plain")].style == tokens.style_for("strong")
+    assert hdr_grid.cells[h_row][hdr_rows[h_row].index("Code")].style == tokens.style_for("code")
+    link_c = hdr_rows[h_row].index("Link")
+    assert hdr_grid.cells[h_row][link_c].style == tokens.style_for("link")
+    assert hdr_grid.cells[h_row][link_c].link == h_url
+
+
+def test_markdown_table_narrowing_wraps_and_links_each_wrapped_line() -> None:
+    url = "https://example.com/details"
+    body = f"| ID | Notes | Status |\n|---|---|---|\n| 1 | [alpha beta gamma delta epsilon]({url}) | ok |\n"
+    blocks = parse_markdown(body)
+    # Usable width = 36 - 4 = 32. Cols: ID=2, Status=6, gaps=4 -> Notes gets 20, forcing wrap.
+    grid = Grid(36, 12)
+    Description(blocks).draw(grid, 0, 0, 36)
+    rows = grid.plain_rows()
+
+    rule_idx = next(i for i, r in enumerate(rows) if tokens.RULE_CHAR in r)
+    assert rows[rule_idx].strip() == tokens.RULE_CHAR * 32
+    assert "alpha beta gamma" in rows[rule_idx + 1]
+    assert "delta epsilon" in rows[rule_idx + 2]
+    # Narrowed Notes column aligns both lines at the same column.
+    notes_col = rows[rule_idx + 1].index("alpha")
+    assert rows[rule_idx + 2].index("delta") == notes_col
+    # Link target and OSC 8 cover only the link text on each wrapped line, never padding.
+    link_targets = [t for t in grid.targets if t.link == url]
+    assert len(link_targets) == 2
+    assert link_targets[0].row == rule_idx + 1 and link_targets[0].col == notes_col
+    assert link_targets[1].row == rule_idx + 2 and link_targets[1].col == notes_col
+    assert grid.cells[rule_idx + 1][notes_col - 1].link == ""
+    assert grid.cells[rule_idx + 1][link_targets[0].col + link_targets[0].cols].link == ""
+
+
+def test_markdown_table_never_cuts_a_word_in_a_column() -> None:
+    blocks = parse_markdown("| What | Where |\n|---|---|\n| one two three four five | see src/greenlight/ui |")
+    # 40 columns wide unbounded: `Where` stops at its path (17) and `What` takes the rest.
+    grid = Grid(38, 9)  # usable=34
+    Description(blocks).draw(grid, 0, 0, 38)
+    text = [r.rstrip() for r in grid.plain_rows()]
+    assert text[1:7] == [
+        "  What             Where",
+        "  " + tokens.RULE_CHAR * 34,
+        "  one two three    see",
+        "  four five        src/greenlight/ui",
+        "",
+        "",
+    ]
+    # One column less than 12 + 2 + 17: a list, where the path is still whole.
+    Description(blocks).draw(narrow := Grid(34, 9), 0, 0, 34)
+    assert not any(tokens.RULE_CHAR in r for r in narrow.plain_rows())
+    assert any("src/greenlight/ui" in r for r in narrow.plain_rows())
+
+
+def test_markdown_table_list_form_and_header_only_fallback() -> None:
+    url = "https://example.com/item"
+    body = (
+        "| VeryLongHeaderName | Beta | Gamma | Delta | Epsilon |\n"
+        "|---|---|---|---|---|\n"
+        f"| one two three four five six | | [link one two three four five]({url}) | four | five |\n"
+        "| second row | b2 | c2 | d2 | e2 |\n"
+    )
+    blocks = parse_markdown(body)
+    # 5 columns with gaps alone need >= 8 + mins > 36 (usable=32), forcing list form.
+    grid = Grid(36, 25)
+    Description(blocks).draw(grid, 0, 0, 36)
+    rows = grid.plain_rows()
+
+    # Header column capped at usable // 3 == 10, truncating `VeryLongHeaderName`.
+    first_idx = next(i for i, r in enumerate(rows) if "VeryLongH" in r)
+    assert "VeryLongH…" in rows[first_idx]
+    assert grid.cells[first_idx][tokens.INSET_X].style == tokens.style_for("muted")
+    # Continuation line aligns directly under the cell value (inset 2 + label 10 + gap 2 = 14).
+    val_col = tokens.INSET_X + 10 + tokens.TABLE_COL_GAP
+    assert rows[first_idx][val_col:].startswith("one two three four")
+    assert rows[first_idx + 1][:val_col].strip() == ""
+    assert rows[first_idx + 1][val_col:].startswith("five six")
+    # Empty Beta cell in row 1 is omitted, while non-empty Beta in row 2 is shown.
+    sep_blank = next(i for i in range(first_idx + 1, len(rows)) if rows[i].strip() == "")
+    row1_block = "\n".join(rows[first_idx:sep_blank])
+    row2_block = "\n".join(rows[sep_blank + 1 :])
+    assert "Beta" not in row1_block
+    assert "Beta" in row2_block
+    # Wrapped link in list mode gets hit targets on each line only.
+    link_targets = [t for t in grid.targets if t.link == url]
+    assert len(link_targets) >= 2
+    assert all(t.col == val_col for t in link_targets)
+
+    # Header-only table: columns when it fits, one header cell per line when it does not.
+    hdr_only = parse_markdown("| Alpha | Beta | Gamma | Delta |\n|---|---|---|---|\n")
+    wide_g = Grid(50, 6)
+    Description(hdr_only).draw(wide_g, 0, 0, 50)
+    wide_plain = "\n".join(wide_g.plain_rows())
+    assert "Alpha  Beta  Gamma  Delta" in wide_plain
+    assert tokens.RULE_CHAR * 25 in wide_plain
+
+    narrow_g = Grid(20, 10)  # usable=16 < 5+4+5+5+6=25
+    Description(hdr_only).draw(narrow_g, 0, 0, 20)
+    narrow_nonempty = [r.strip() for r in narrow_g.plain_rows() if r.strip()]
+    assert narrow_nonempty == ["Alpha", "Beta", "Gamma", "Delta"]
+
+
+def test_markdown_table_alignment_wide_chars_and_control_chars() -> None:
+    body = "| Left | Center | Right |\n|:---|:---:|---:|\n| a | x | 9 |\n| 123456 | 123456 | 123456 |"
+    grid = Grid(40, 10)
+    Description(parse_markdown(body)).draw(grid, 0, 0, 40)
+    rows = grid.plain_rows()
+    r_idx = next(i for i, r in enumerate(rows) if "123456" in r) - 1
+    # Col widths are 6, 6, 6 starting at inset 2, 10, 18.
+    assert rows[r_idx][2:8] == "a     "
+    assert rows[r_idx][10:16] == "  x   "
+    assert rows[r_idx][18:24] == "     9"
+
+    # Wide CJK & emoji cells keep columns aligned by display_width, not len.
+    wide_body = "| Name | Note |\n|---|---|\n| 雪雪 | ok |\n| abcd | ok |"
+    wgrid = Grid(40, 10)
+    Description(parse_markdown(wide_body)).draw(wgrid, 0, 0, 40)
+    wrows = wgrid.plain_rows()
+    cjk_row = next(i for i, r in enumerate(wrows) if "雪雪" in r)
+    ascii_row = next(i for i, r in enumerate(wrows) if "abcd" in r)
+    # In cell coordinates, "ok" starts at the exact same column on both rows.
+    ok_cjk = next(c for c in range(wgrid.cols) if wgrid.cells[cjk_row][c].char == "o")
+    ok_ascii = next(c for c in range(wgrid.cols) if wgrid.cells[ascii_row][c].char == "o")
+    assert ok_cjk == ok_ascii
+
+    # Control characters in a table cell never leak into cells or links.
+    dirty = "| H |\n|---|\n| \x1b[31mboom\x07\x9b2J |"
+    dgrid = Grid(40, 8)
+    Description(parse_markdown(dirty)).draw(dgrid, 0, 0, 40)
+    dplain = "\n".join(dgrid.plain_rows())
+    assert "\x1b" not in dplain and "\x07" not in dplain and "\x9b" not in dplain
+    assert "[31mboom2J" in dplain
+
+
+def test_markdown_table_anchors_preserve_row_across_widths() -> None:
+    rows_md = "\n".join(f"| Row {i} | Details for item {i} | Tag {i} | Extra {i} |" for i in range(6))
+    body = f"| Name | Description | Tag | Extra |\n|---|---|---|---|\n{rows_md}"
+    desc = Description(parse_markdown(body))
+
+    # Wide (columns mode) -> narrow (list mode) and back keeps the same table row at the top.
+    wide_w, narrow_w = 80, 36
+    wide_grid = Grid(wide_w, 30)
+    desc.draw(wide_grid, 0, 0, wide_w)
+    wide_plain = wide_grid.plain_rows()
+    row3_wide = next(i for i, r in enumerate(wide_plain) if "Row 3" in r)
+
+    # Offsets within the table block are non-decreasing at both widths.
+    for w in (wide_w, narrow_w):
+        _, anchors = desc._layout_for_width(w)
+        blk_offs = [off for kind, blk, off in anchors if kind == "block" and blk == 0]
+        assert blk_offs == sorted(blk_offs)
+
+    anchor = desc.anchor_for_row(wide_w, row3_wide)
+    row3_narrow = desc.row_for_anchor(narrow_w, anchor)
+    narrow_grid = Grid(narrow_w, 60)
+    desc.draw(narrow_grid, 0, 0, narrow_w)
+    assert "Row 3" in narrow_grid.plain_rows()[row3_narrow]
+
+    # From a later line of Row 3 in list mode back to wide columns mode still lands on Row 3.
+    tag3_narrow = next(i for i, r in enumerate(narrow_grid.plain_rows()) if "Tag 3" in r)
+    anchor_back = desc.anchor_for_row(narrow_w, tag3_narrow)
+    assert desc.row_for_anchor(wide_w, anchor_back) == row3_wide
+
+
+def test_markdown_table_starts_and_ends_as_on_github() -> None:
+    # A list marker wins over a table, and only a blank line or another block ends one.
+    assert isinstance(parse_markdown("- [x] Done\n|---|\n| pass |")[0], ListItemBlock)
+    table = parse_markdown("| A | B |\n|---|---|\n| x | y |\nsolo\n| z | w |\n## Next")
+    assert [type(b) for b in table] == [TableBlock, HeadingBlock]
+    assert [len(row) for row in table[0].rows] == [2, 1, 2]
+
+
+def test_markdown_table_keeps_text_the_columns_could_lose() -> None:
+    def lines(body: str) -> list[str]:
+        blocks = parse_markdown(body)
+        desc = Description(blocks)
+        grid = Grid(36, desc.measure(36))
+        desc.draw(grid, 0, 0, 36)
+        return [r.strip() for r in grid.plain_rows() if r.strip()]
+
+    # Headers too wide for columns over rows with no text.
+    assert lines("| LongHeaderOneHere | LongHeaderTwoHere |\n|---|---|\n| | |") == [
+        "LongHeaderOneHere",
+        "LongHeaderTwoHere",
+    ]
+    # An em space does not wrap: it is part of its word, at the start of a line too.
+    text = "\n".join(lines("| A | B |\n|---|---|\n| red\u2003blue\u2003green | 12345678901234567 |"))
+    assert "green" in text and tokens.ELLIPSIS not in text
+    text = "\n".join(lines("| A | B |\n|---|---|\n| x<br>\u2003\u2003\u2003\u2003word | ok |"))
+    assert "word" in text and tokens.ELLIPSIS not in text
+
+
+def test_markdown_table_stays_linear_on_20k_tables() -> None:
+    from greenlight.ui import Viewport
+
+    many_rows = "| A | B |\n|---|---|\n" + ("| r | v |\n" * 1_990)
+    many_cols_hdr = "|".join(f"C{i}" for i in range(300))
+    many_cols_sep = "|".join("---" for _ in range(300))
+    many_cols_row = "|".join(f"v{i}" for i in range(300))
+    many_cols = "\n".join([many_cols_hdr, many_cols_sep] + [many_cols_row] * 10)[:20_000]
+    wide_empty = "|" * 3_333 + "\n" + "|-" * 3_332 + "|\n" + "|x\n" * 3_332
+    sparse_wide = ("|a" * 500 + "|\n") + ("|-" * 500 + "|\n") + ("|x|\n" * 4_400)[:17_900]
+
+    for name, body, width in (
+        ("many_rows_columns", many_rows[:20_000], 56),
+        ("many_cols_list", many_cols, 56),
+        ("sparse_wide_list", sparse_wide, 56),
+        ("wide_empty_list", wide_empty, 56),
+    ):
+        parse_ms, blocks = _cpu_ms(lambda body=body: parse_markdown(body))
+        assert isinstance(blocks[0], TableBlock), name
+        assert sum(len(row) for row in blocks[0].rows) < 20_000, name
+        assert parse_ms < LINEAR_CPU_MS, f"{name} parse took {parse_ms:.1f} ms"
+
+        def _layout_and_draw(content=blocks, cols=width):
+            grid = Grid(cols, 40)
+            Viewport(children=[Description(content)], offset=0).draw(grid, 0, 0, 36, cols)
+            return grid
+
+        draw_ms, _ = _cpu_ms(_layout_and_draw)
+        assert draw_ms < LINEAR_CPU_MS, f"{name} layout/draw took {draw_ms:.1f} ms"

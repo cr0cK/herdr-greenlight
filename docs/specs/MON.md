@@ -12,9 +12,8 @@ design-read: ab212b2
 `MON` is the plugin's one screen: the user's open pull requests with their CI, and how much of their
 coding agents' quotas is used. It brings two parts of
 [Greenlight](https://github.com/cr0cK/greenlight), the owner's GNOME extension, to herdr, so they can
-be read on any machine that runs herdr, and on a phone, where
-[herdr-anywhere](https://github.com/cr0cK/herdr-anywhere) shows a plugin's screen as it is (its spec
-`PLG`). The mockup is [`mockups/MON.html`](mockups/MON.html).
+be read on any machine that runs herdr, and on a phone, where the owner's phone app for herdr shows a
+plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mockups/MON.html).
 
 ## 1. Scope
 
@@ -33,8 +32,8 @@ be read on any machine that runs herdr, and on a phone, where
     finds. Its list of watched owners becomes the reverse, a list of what to leave out (§9), so a new
     organization shows without a visit to the settings;
   - Windows: the screen needs a Unix terminal (`termios`);
-  - publishing PR or quota values as herdr metadata tokens, which herdr-anywhere's
-    `docs/architecture.md` §6 once planned: its `PLG` shows this screen instead.
+  - publishing PR or quota values as herdr metadata tokens, which the phone app once planned to read:
+    its `PLG` shows this screen instead.
 - The plugin never reads, stores or sends a credential. It asks `gh` and each agent's own command.
 
 ## 2. The plugin
@@ -216,10 +215,15 @@ be read on any machine that runs herdr, and on a phone, where
 - The button comes before the description, so a phone shows it without scrolling when the title and
   the failed checks are short.
 - **The description** is Markdown, drawn as headings, paragraphs, nested lists, task boxes, quotes,
-  code, rules, bold, italic and links; a table keeps its source text. Images read `[image: <alt>]`.
+  code, tables, rules, bold, italic and links. Images read `[image: <alt>]`.
   HTML comments are left out, and other tags are dropped, their text kept. An `http` or `https` link
   is a link on the screen; any other scheme is plain text. A rule is a dim `─` line as wide as the text, the
   separator of the headings.
+- **A table** is drawn in columns, two spaces apart and aligned as its source says: its header in bold
+  over a dim `─` line, then its rows. A cell is Markdown too, its links included. When the table is
+  wider than the text, its widest columns are narrowed and their cells wrap, down to 12 columns each or to
+  their longest word, which is never cut. When that is still too wide, each row becomes a list of its cells,
+  one under the other, each after its column's name in dim, with an empty line between two rows.
 - It is cut at 20,000 characters, then ends with `Cut here. Open on GitHub to read the rest.` An
   empty one reads `No description.`
 - A refresh redraws the detail in place, its scroll kept. When the pull request is no longer in the
@@ -573,7 +577,7 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - In an isolated herdr session with the real `gh`: the same repositories and numbers as `gh search prs
     --author @me --state open --archived=false --sort updated --order desc --limit 30`, and the kept list
     on the screen within 300 ms of opening.
-  - On a real phone, with herdr-anywhere and GitHub's app installed: a tap on **Open on GitHub** opens the
+  - On a real phone, with the owner's phone app and GitHub's app installed: a tap on **Open on GitHub** opens the
     pull request in that app.
 - **Technical notes**:
   - The request was measured on 2026-12-24 with 20 pull requests, bodies and checks included: 2 to 5
