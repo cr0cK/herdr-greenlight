@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from greenlight.ui.components import (
+    AgentName,
     Button,
     ButtonVariant,
     CheckItem,
@@ -25,6 +26,7 @@ from greenlight.ui.components import (
     Metadata,
     Page,
     PullRequestItem,
+    QuotaGauge,
     ScrollState,
     SelectionState,
     TextSpan,
@@ -32,6 +34,7 @@ from greenlight.ui.components import (
     Title,
     Viewport,
     layout_for,
+    quota_section,
 )
 from greenlight.ui.grid import ENTER_SCREEN, EXIT_SCREEN, Grid, HitTarget, ScrollAnchor, ViewportRegion
 from greenlight.ui.text import display_width, sanitize, truncate_visible, wrap_text
@@ -39,6 +42,7 @@ from greenlight.ui.text import display_width, sanitize, truncate_visible, wrap_t
 __all__ = [
     "ENTER_SCREEN",
     "EXIT_SCREEN",
+    "AgentName",
     "Button",
     "ButtonVariant",
     "CheckItem",
@@ -63,6 +67,7 @@ __all__ = [
     "Metadata",
     "Page",
     "PullRequestItem",
+    "QuotaGauge",
     "ScrollAnchor",
     "ScrollState",
     "SelectionState",
@@ -73,6 +78,7 @@ __all__ = [
     "ViewportRegion",
     "display_width",
     "layout_for",
+    "quota_section",
     "sanitize",
     "truncate_visible",
     "wrap_text",

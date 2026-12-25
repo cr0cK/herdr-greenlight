@@ -15,6 +15,7 @@ from greenlight.ui import (
     HitTarget,
     Message,
     Page,
+    QuotaGauge,
     Viewport,
     ViewportRegion,
     tokens,
@@ -192,6 +193,13 @@ def test_rule3_p1_components_use_only_theme_16_colors():
         footer=Message("No browser on this host. Ctrl+click the button.", tone="warning"),
     )
     page.render(grid)
+    assert_only_theme_role_colors(grid.render_diff(None, no_color=False))
+
+
+@pytest.mark.parametrize("tone", ["normal", "warning", "full", "stale"])
+def test_rule3_quota_gauges_use_only_theme_16_colors(tone):
+    grid = Grid(48, 1)
+    QuotaGauge("5 h", 42, 42, 0.5, "resets in 2 h", tone, False, "quota:x").draw(grid, 0, 0, 48)
     assert_only_theme_role_colors(grid.render_diff(None, no_color=False))
 
 

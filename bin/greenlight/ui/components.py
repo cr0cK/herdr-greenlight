@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
 from greenlight.markdown import (
@@ -61,6 +61,10 @@ from greenlight.ui.tokens import (
     PR_ROW_HEIGHT,
     PRIMARY_BUTTON_ROWS,
     PRIMARY_BUTTON_WIDTH,
+    QUOTA_BAR_CELLS,
+    QUOTA_BAR_MIN_CELLS,
+    QUOTA_LABEL_WIDTH,
+    QUOTA_PERCENT_WIDTH,
     QUOTE_PREFIX_WIDTH,
     RULE_CHAR,
     SELECTION_ACTIVE_CHAR,
@@ -80,6 +84,7 @@ ButtonVariant = Literal["primary", "secondary"]
 FocusSide = Literal["list", "detail"]
 MessageTone = Literal["muted", "warning", "danger"]
 MessageGap = Literal["none", "row"]
+QuotaTone = Literal["normal", "warning", "full", "stale"]
 SelectionState = Literal["off", "active", "inactive"]
 CheckStatus = Literal["failed", "pending", "cancelled", "passed", "skipped", "unavailable", "none"]
 CheckItemStatus = Literal["failed", "pending"]
@@ -378,8 +383,13 @@ class Message:
     gap: MessageGap = "none"
     scroll_key: str | None = None
 
+    indent: Literal["normal", "agent"] = "normal"
+
+    def _inset(self) -> int:
+        return 2 * INSET_X if self.indent == "agent" else INSET_X
+
     def _lines(self, width: int) -> list[str]:
-        usable = max(1, width - 2 * INSET_X)
+        usable = max(1, width - self._inset() - INSET_X)
         return wrap_text(self.text, usable)
 
     def measure(self, width: int) -> int:
@@ -387,13 +397,92 @@ class Message:
         return len(self._lines(width)) + extra
 
     def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
-        usable = max(1, width - 2 * INSET_X)
+        usable = max(1, width - self._inset() - INSET_X)
         style = style_for(self.tone)
         lines = self._lines(width)
         for idx, line in enumerate(lines):
-            grid.put_text(row + idx, col + INSET_X, line, style=style, max_width=usable)
+            grid.put_text(row + idx, col + self._inset(), line, style=style, max_width=usable)
         extra = GAP_ROW if self.gap == "row" else GAP_NONE
         return len(lines) + extra
+
+
+@dataclass(frozen=True)
+class AgentName:
+    name: str
+    scroll_key: str
+
+    def measure(self, width: int) -> int:
+        return 1
+
+    def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
+        usable = width - 2 * INSET_X
+        grid.put_text(
+            row, col + INSET_X, truncate_visible(self.name, usable), style=style_for("strong"), max_width=usable
+        )
+        return 1
+
+
+@dataclass(frozen=True)
+class QuotaGauge:
+    label: str
+    used: float
+    percent: int
+    pace: float | None
+    reset: str
+    tone: QuotaTone
+    expired: bool
+    scroll_key: str
+    gap: MessageGap = "none"
+
+    def _layout(self, width: int) -> tuple[int, int, list[str]]:
+        start = 2 * INSET_X + max(QUOTA_LABEL_WIDTH, display_width(self.label) + 1)
+        if self.expired:
+            return start, 0, wrap_text(self.reset, width - start)
+        cells = QUOTA_BAR_CELLS
+        reset = self.reset
+        room = width - start - QUOTA_PERCENT_WIDTH - FIELD_GAP
+        if cells + len(reset) > room:
+            reset = reset.removeprefix("resets ")
+            cells = max(QUOTA_BAR_MIN_CELLS, min(cells, room - len(reset)))
+            if cells + len(reset) > room:
+                reset = reset.removeprefix("in ")
+        # A long, nonstandard duration can leave too little room even at minimum width.
+        return start, cells, ([reset] if cells + len(reset) <= room else ["", reset])
+
+    def measure(self, width: int) -> int:
+        return len(self._layout(width)[2]) + (GAP_ROW if self.gap == "row" else GAP_NONE)
+
+    def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
+        start, cells, lines = self._layout(width)
+        muted = style_for("muted")
+        grid.put_text(row, col + 2 * INSET_X, self.label, style=muted)
+        if cells:
+            color = style_for(
+                {
+                    "normal": "success_strong",
+                    "warning": "warning_strong",
+                    "full": "danger_strong",
+                    "stale": "muted_strong",
+                }[self.tone]
+            )
+            filled = int(self.used * cells / 100 + 0.5)
+            mark = min(cells - 1, int(self.pace * cells + 0.5)) if self.pace is not None else None
+            for index in range(cells):
+                glyph = DIVIDER_CHAR if index == mark else BAR_FILLED_CHAR if index < filled else BAR_EMPTY_CHAR
+                grid.put_text(
+                    row, col + start + index, glyph, style=color if index < filled else style_for("muted_strong")
+                )
+            percent = f"{self.percent} %"
+            grid.put_text(row, col + start + cells + QUOTA_PERCENT_WIDTH - len(percent), percent, style=color)
+        for i, line in enumerate(lines):
+            x = start + cells + QUOTA_PERCENT_WIDTH + FIELD_GAP if cells and not i else start
+            grid.put_text(row + i, col + x, line, style=muted, max_width=width - x)
+        return self.measure(width)
+
+
+def quota_section(rows: Sequence[AgentName | QuotaGauge | Message]) -> list[Component]:
+    """Keep the rows separate so each window can anchor a scrolling page, with a gap after the last."""
+    return [*rows[:-1], replace(rows[-1], gap="row")]
 
 
 @dataclass(frozen=True)
@@ -439,7 +528,6 @@ class PullRequestItem:
     selection: SelectionState = "off"
     action: str = "select_pr"
     payload: Any = None
-    scroll_key: str | None = None
 
     def _id(self) -> str:
         if self.scroll_key is not None:

@@ -1,4 +1,4 @@
-"""Greenlight monitor application composing the design system for pull requests (MON-P2)."""
+"""Greenlight monitor application composing the design system for pull requests and quotas."""
 
 from __future__ import annotations
 
@@ -38,8 +38,11 @@ from greenlight.prs import (
     format_header_age,
     group_pull_requests,
 )
+from greenlight.quota_monitor import QuotaMonitor
+from greenlight.quotas import EXPIRED, window_label
 from greenlight.store import PRS_FILENAME, SnapshotWriter, load_pr_snapshot, state_dir_from_env
 from greenlight.ui import (
+    AgentName,
     Button,
     CheckItem,
     Checks,
@@ -56,15 +59,18 @@ from greenlight.ui import (
     Metadata,
     Page,
     PullRequestItem,
+    QuotaGauge,
     ScrollState,
     SelectionState,
     Title,
     Viewport,
     ViewportRegion,
     layout_for,
+    quota_section,
 )
 
 EMPTY_MESSAGE = "No open pull request."
+NO_AGENT_MESSAGE = "No agent found on this host."
 LOADING_MESSAGE = "Loading…"
 DETAIL_GONE_MESSAGE = "No longer in the list: merged, closed or filtered out."
 
@@ -135,12 +141,14 @@ class MonitorApp:
         self.process_tracker = ProcessTracker()
         self._state_dir = state_dir_from_env(self._env)
         self._snapshot_writer = SnapshotWriter(self._state_dir)
-        self._config_result: ConfigResult = (
-            config_result if config_result is not None else load_config(config_path_from_env(self._env))
-        )
+        self.quotas = QuotaMonitor(self._env, self._state_dir, self.process_tracker, self._now_fn)
+        self._config_path = config_path_from_env(self._env) if config_result is None else None
+        self._config_result = config_result or ConfigResult()
+        self._refresh_on_open = False
 
         self._list_scroll = ScrollState()
         self._detail_scroll = ScrollState()
+        self._home_offset = 0
         self._detail_scroll_pr_id: str | None = None
         self._last_layout: LayoutMode = "narrow"
         self._last_non_small: Literal["narrow", "wide"] | None = None
@@ -182,7 +190,19 @@ class MonitorApp:
         if layout in ("narrow", "wide"):
             self._last_non_small = layout
 
+        ctx.set_timer("age_tick", self._age_interval_s, repeat=True)
+        if self._config_path is not None:
+            path = self._config_path
+            ctx.submit("config", lambda: load_config(path))
+            return
+        self._start_reads(ctx)
+
+    def _start_reads(self, ctx: LoopContext) -> None:
         cfg = self._config_result.config
+        if self._auto_fetch:
+            self.quotas.configure(cfg, ctx)
+        if self._refresh_on_open:
+            self.quotas.refresh(ctx)
         if (
             not self._config_result.blocks_prs
             and not self._has_loaded
@@ -212,24 +232,38 @@ class MonitorApp:
 
             ctx.submit(f"load_cache:{cache_token}", _load_cache)
 
-        ctx.set_timer("age_tick", self._age_interval_s, repeat=True)
         if not self._config_result.blocks_prs and self._auto_fetch:
             ctx.set_timer("pr_refresh", self._refresh_interval_s, repeat=True)
-            self.request_refresh(ctx)
+            self._refresh_prs(ctx)
 
     def on_stop(self) -> None:
         self.process_tracker.stop_all()
         self._snapshot_writer.close()
+        self.quotas.close()
 
     @property
     def is_refreshing(self) -> bool:
-        return self._forced_refreshing or self._fetch_in_flight is not None
+        return (
+            self._config_path is not None
+            or self.quotas.busy
+            or self._forced_refreshing
+            or self._fetch_in_flight is not None
+        )
 
     def apply_config(self, config_result: ConfigResult, ctx: LoopContext) -> None:
         """Apply newly loaded settings; re-sort in place or drop/restart PR fetch when filters changed."""
         prev_cfg = self._config_result.config
         prev_blocked = self._config_result.blocks_prs
+        opening = self._config_path is not None
+        self._config_path = None
         self._config_result = config_result
+        if opening:
+            self._layout_dirty = True
+            self._start_reads(ctx)
+            return
+        new_cfg = config_result.config
+        if self._auto_fetch and (prev_cfg.agents, prev_cfg.hide_agents) != (new_cfg.agents, new_cfg.hide_agents):
+            self.quotas.configure(new_cfg, ctx)
         self._layout_dirty = True
 
         if config_result.blocks_prs:
@@ -238,7 +272,6 @@ class MonitorApp:
             ctx.cancel_timer("pr_refresh")
             return
 
-        new_cfg = config_result.config
         filter_changed = _filter_key(prev_cfg) != _filter_key(new_cfg)
         if filter_changed or prev_blocked:
             # Drop any in-flight read or cache load started under previous author/exclude.
@@ -247,11 +280,18 @@ class MonitorApp:
             self._clear_pr_list()
             if self._auto_fetch:
                 ctx.set_timer("pr_refresh", self._refresh_interval_s, repeat=True)
-                self.request_refresh(ctx)
+                self._refresh_prs(ctx)
         elif prev_cfg.order != new_cfg.order and self._raw_prs:
             self._regroup(layout=layout_for(ctx.cols, ctx.rows))
 
     def request_refresh(self, ctx: LoopContext) -> None:
+        if self._config_path is not None:
+            self._refresh_on_open = True
+            return
+        self.quotas.refresh(ctx)
+        self._refresh_prs(ctx)
+
+    def _refresh_prs(self, ctx: LoopContext) -> None:
         """Start a PR fetch or join one already running with the same author and exclude."""
         if self._config_result.blocks_prs:
             return
@@ -331,8 +371,13 @@ class MonitorApp:
         """Reset detail scroll whenever the displayed PR changes (MON §3, §4)."""
         new_id = pr.id if pr is not None else None
         if new_id != self._detail_scroll_pr_id:
-            self._detail_scroll.to_start()
+            if self._detail_scroll_pr_id is not None or not self._on_quota(self._detail_scroll):
+                self._detail_scroll.to_start()
             self._detail_scroll_pr_id = new_id
+
+    @staticmethod
+    def _on_quota(scroll: ScrollState) -> bool:
+        return (scroll.anchor.key or "").startswith("quota:")
 
     def _selected_index(self) -> int:
         if not self._ordered_prs:
@@ -485,6 +530,11 @@ class MonitorApp:
             return
 
         if prev_non_small == "wide" and new_layout == "narrow":
+            if self._on_quota(self._detail_scroll):
+                if self._shown_detail_pr() is None or (self._wide_focus == "list" and not self._list_scroll.offset):
+                    self._list_scroll, self._detail_scroll = self._detail_scroll, self._list_scroll
+                elif self._wide_focus == "detail":
+                    self._detail_scroll.to_start()
             # MON §3: going wide -> narrow shows detail when it had focus and there is one.
             shown = self._shown_detail_pr()
             if self._wide_focus == "detail" and shown is not None:
@@ -493,9 +543,18 @@ class MonitorApp:
                 self._sync_detail_scroll_owner(shown)
             else:
                 self._narrow_page = "home"
+                self._home_offset = self._list_scroll.offset
                 self._detail_pr = None
                 self._detail_gone = False
         elif prev_non_small == "narrow" and new_layout == "wide":
+            if self._on_quota(self._list_scroll):
+                if self._narrow_page == "home":
+                    # The quota row being read goes on in the right column, whatever was read there before.
+                    self._list_scroll, self._detail_scroll = self._detail_scroll, self._list_scroll
+                self._list_scroll.to_start()
+            elif self._narrow_page == "home" and self._home_offset and not self._list_scroll.offset:
+                # Scrolled back up to the first quota, which has no row above it to anchor on.
+                self._detail_scroll.to_start()
             if self._narrow_page == "detail" and self._detail_pr is not None:
                 self._wide_focus = "detail"
                 self._sync_detail_scroll_owner(self._detail_pr)
@@ -511,14 +570,15 @@ class MonitorApp:
             return
 
         if isinstance(event, TimerEvent):
-            if event.name == "pr_refresh":
-                self.request_refresh(ctx)
+            if event.name.startswith("retry:"):
+                self.quotas.timer(event.name, ctx)
+            elif event.name == "pr_refresh":
+                self._refresh_prs(ctx)
             elif event.name == "clear_footer":
                 self._footer_message = None
                 self._layout_dirty = True
             elif event.name == "age_tick":
-                # Dirty flag triggers redraw; Grid.render_diff writes nothing if unchanged.
-                pass
+                self._layout_dirty = True
             return
 
         if isinstance(event, TaskResult):
@@ -543,6 +603,20 @@ class MonitorApp:
             self._handle_key(event.key, ctx)
 
     def _handle_task_result(self, event: TaskResult, ctx: LoopContext) -> None:
+        if event.key == "config" and self._config_path is not None:
+            self._config_path = None
+            self._config_result = (
+                event.value
+                if not event.error
+                else ConfigResult(error="config.json could not be read.", blocks_prs=True)
+            )
+            self._layout_dirty = True
+            self._start_reads(ctx)
+            return
+        if event.key.startswith(("discover:", "quota:")):
+            self.quotas.result(event, ctx)
+            self._layout_dirty = True
+            return
         if event.key == "open_browser":
             if event.error is not None or event.value is False:
                 self._show_no_browser_footer(ctx)
@@ -715,7 +789,7 @@ class MonitorApp:
                     self._detail_scroll_pr_id = pr.id
                     self._layout_dirty = True
             else:
-                # MON §4: right column takes focus even with no PR (for quotas in P3).
+                # MON §4: right column takes focus even with no PR (for quotas).
                 self._wide_focus = "detail"
                 self._detail_pr = self._selected_pr()
                 self._detail_gone = False
@@ -779,7 +853,7 @@ class MonitorApp:
         return desc
 
     def build_pr_list_components(self, *, wide: bool, now: float) -> list[Component]:
-        """Build the pull request list components (reused by P3 below quotas)."""
+        """Build the pull request list components."""
         if self._config_result.blocks_prs:
             return [Message(PRS_BLOCKED_MESSAGE)]
 
@@ -830,7 +904,7 @@ class MonitorApp:
         return items
 
     def build_detail_components(self, pr: PullRequest, *, wide: bool, gone: bool, now: float) -> list[Component]:
-        """Build the pull request detail components with stable section keys (reused by P3 below quotas)."""
+        """Build the pull request detail components with stable section keys."""
         items: list[Component] = []
         if wide:
             items.append(Heading(pr.repo_with_number, scroll_key=f"detail:{pr.id}:heading"))
@@ -879,6 +953,39 @@ class MonitorApp:
         items.append(self._description_for(pr))
         return items
 
+    def build_quota_components(self, now: float) -> list[Component]:
+        if self.quotas.agents is None:
+            return []
+        rows: list[AgentName | QuotaGauge | Message] = []
+        for agent in self.quotas.agents:
+            key = f"quota:{agent.type}:{agent.command}"
+            rows.append(AgentName(agent.name, key))
+            reading = self.quotas.readings.get(agent)
+            message = LOADING_MESSAGE
+            if reading:
+                answer = reading.answer
+                message = answer.message
+                if answer.status == "failed" and reading.read_at is not None:
+                    message += " · last reading " + format_header_age(reading.read_at, now, wide=False)
+                for window in answer.windows:
+                    reset = window.reset_text(now)
+                    tone = "stale" if answer.status == "failed" else window.tone(self._config_result.config.threshold)
+                    rows.append(
+                        QuotaGauge(
+                            window_label(window.length),
+                            window.used,
+                            window.percent,
+                            window.pace(now),
+                            reset,
+                            tone,
+                            reset == EXPIRED,
+                            f"{key}:{window.slot}",
+                        )
+                    )
+            if message:
+                rows.append(Message(message, indent="agent", scroll_key=f"{key}:message"))
+        return quota_section(rows or [Message(NO_AGENT_MESSAGE, scroll_key="quota:empty")])
+
     def view(self, ctx: LoopContext) -> Page:
         now = self._now_fn()
         layout = layout_for(ctx.cols, ctx.rows)
@@ -918,7 +1025,7 @@ class MonitorApp:
             left_children = self.build_pr_list_components(wide=True, now=now)
             shown_pr = self._shown_detail_pr()
             self._sync_detail_scroll_owner(shown_pr)
-            right_children = (
+            right_children = self.build_quota_components(now) + (
                 self.build_detail_components(shown_pr, wide=True, gone=self._detail_gone, now=now)
                 if shown_pr is not None
                 else []
@@ -934,7 +1041,7 @@ class MonitorApp:
                 footer=footer,
             )
 
-        narrow_children = self.build_pr_list_components(wide=False, now=now)
+        narrow_children = self.build_quota_components(now) + self.build_pr_list_components(wide=False, now=now)
         return Page(
             header=header,
             banner=banner,

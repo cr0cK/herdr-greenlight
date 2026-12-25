@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from greenlight.prs import PrSnapshot, snapshot_from_dict, snapshot_to_dict
 
@@ -129,26 +129,29 @@ def clear_pr_snapshot(state_dir: Path | None) -> None:
         (state_dir / PRS_FILENAME).unlink()
 
 
-class SnapshotWriter:
+T = TypeVar("T")
+
+
+class BackgroundWriter(Generic[T]):
     """Single-worker background writer: off the event loop, last write wins, clean shutdown."""
 
     def __init__(
         self,
         state_dir: Path | None,
         *,
-        writer: Callable[[Path | None, PrSnapshot], bool] | None = None,
+        writer: Callable[[Path | None, T], bool],
         close_timeout_s: float = DEFAULT_CLOSE_TIMEOUT_S,
     ) -> None:
         self._state_dir = state_dir
         self._writer = writer
         self._close_timeout_s = close_timeout_s
         self._cond = threading.Condition()
-        self._pending: PrSnapshot | None = None
+        self._pending: T | None = None
         self._in_flight = False
         self._closed = False
         self._thread: threading.Thread | None = None
 
-    def schedule(self, snapshot: PrSnapshot) -> None:
+    def schedule(self, snapshot: T) -> None:
         """Queue `snapshot` for background persistence; newer snapshots supersede pending ones."""
         if self._state_dir is None:
             return
@@ -204,11 +207,21 @@ class SnapshotWriter:
                 self._in_flight = True
 
             try:
-                fn = save_pr_snapshot if self._writer is None else self._writer
-                fn(self._state_dir, snapshot)
+                self._writer(self._state_dir, snapshot)
             except Exception:
                 pass
             finally:
                 with self._cond:
                     self._in_flight = False
                     self._cond.notify_all()
+
+
+class SnapshotWriter(BackgroundWriter[PrSnapshot]):
+    def __init__(
+        self,
+        state_dir: Path | None,
+        *,
+        writer: Callable[[Path | None, PrSnapshot], bool] | None = None,
+        close_timeout_s: float = DEFAULT_CLOSE_TIMEOUT_S,
+    ) -> None:
+        super().__init__(state_dir, writer=writer or save_pr_snapshot, close_timeout_s=close_timeout_s)

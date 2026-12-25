@@ -1,10 +1,12 @@
-"""Full cell-matrix screen tests (char, width, style, OSC 8 link) for every MON-P2 state."""
+"""Full cell-matrix screen tests (char, width, style, OSC 8 link) for every implemented monitor state."""
 
 from __future__ import annotations
 
 import re
+import time
 
-from greenlight.events import KeyEvent
+import pytest
+from greenlight.events import KeyEvent, MouseEvent
 from greenlight.ui import Grid, Heading, PullRequestItem, ScrollState, Viewport
 from greenlight.ui.tokens import Style
 from screen_dump import _make_ctx, build_state_app, render_state
@@ -149,6 +151,21 @@ def _fill_sample_pr_list(
         row2_runs: list[tuple[str, Style] | tuple[str, Style, str]],
         sel: str = "off",
     ) -> None:
+        if width == 36:
+            title = {
+                "#284": "Restore the cursor after…",
+                "#281": "Keep search history acro…",
+                "#76": "Align 雪 in the preview c…",
+                "#275": "Rebuild the release arch…",
+                "#912": "Update the sample worksp…",
+            }.get(num, title)
+            if num == "#284":
+                row2_runs = [*row2_runs[:8], ("+3", S_MUTED)]
+            elif num in ("#76", "#909"):
+                row2_runs = row2_runs[:7]
+        elif width == 47 and num == "#284":
+            title = "Restore the cursor after a split pa…"
+            row2_runs = [*row2_runs[:10], ("+2", S_MUTED)]
         if r < max_row:
             if sel == "active":
                 exp.put(r, 0, "▌", S_ACCENT)
@@ -469,11 +486,174 @@ def _fill_detail_284(
             exp.put_runs(r + offset, x0, runs)
 
 
+@pytest.fixture(autouse=True)
+def _utc():
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("TZ", "UTC")
+        time.tzset()
+        yield
+    time.tzset()
+
+
+def _quota_rows(exp, row=4, col=0, *, problems=False, eight=False):
+    compact = exp.cols == 36
+    wide = exp.cols >= 100
+
+    def gauge(y, label, percent, cells, filled, mark, reset, style):
+        exp.put(y, col + 4, label, S_MUTED)
+        for i in range(cells):
+            exp.put(
+                y, col + 10 + i, "│" if i == mark else "▅" if i < filled else "▁", style if i < filled else S_MUTED_B
+            )
+        exp.put(y, col + 16 + cells - len(percent), percent, style)
+        exp.put(y, col + 18 + cells, reset, S_MUTED)
+
+    def claude(y, name):
+        exp.put(y, col + 2, name, S_STRONG)
+        gauge(y + 1, "5 h", "42 %", 12, 5, 7, "in 2 h" if compact else "resets in 2 h", S_SUCCESS_B)
+        gauge(
+            y + 2,
+            "Week",
+            "70 %",
+            9 if compact else 12,
+            6 if compact else 8,
+            4 if compact else 6,
+            "Mon 07:00" if compact else "resets Mon 07:00",
+            S_SUCCESS_B,
+        )
+
+    if problems:
+        exp.put(row, 2, "Claude", S_STRONG)
+        gauge(row + 1, "Week", "70 %", 12, 8, 6, "resets Mon 07:00", S_MUTED_B)
+        exp.put(row + 2, 4, "timed out · last reading 2 h ago", S_MUTED)
+        exp.put(row + 3, 2, "Codex", S_STRONG)
+        exp.put(row + 4, 4, "Not signed in. Run codex login.", S_MUTED)
+        exp.put(row + 5, 2, "Antigravity", S_STRONG)
+        exp.put(row + 6, 4, "5 h", S_MUTED)
+        exp.put(row + 6, 10, "reset · waiting for a new reading", S_MUTED)
+        row -= 1
+    else:
+        claude(row, "Claude")
+        exp.put(row + 3, col + 2, "Codex", S_STRONG)
+        gauge(
+            row + 4,
+            "5 h",
+            "86 %",
+            5 if compact else 12,
+            4 if compact else 10,
+            3 if compact else 7,
+            "resets in 1 h 55 min" if wide else "in 1 h 55 min",
+            S_WARNING_B,
+        )
+        gauge(
+            row + 5,
+            "Week",
+            "53 %",
+            9 if compact else 12,
+            5 if compact else 6,
+            4 if compact else 5,
+            "Mon 09:00" if compact else "resets Mon 09:00",
+            S_SUCCESS_B,
+        )
+        exp.put(row + 6, col + 2, "Antigravity", S_STRONG)
+        gauge(
+            row + 7,
+            "5 h",
+            "18 %",
+            5 if compact else 12,
+            1 if compact else 2,
+            4 if compact else 9,
+            "resets in 1 h 17 min" if wide else "in 1 h 17 min",
+            S_SUCCESS_B,
+        )
+    gauge(
+        row + 8,
+        "Week",
+        "100 %",
+        9 if compact else 12,
+        9 if compact else 12,
+        5 if compact else 6,
+        "Sun 18:42" if compact else "resets Sun 18:42",
+        S_DANGER_B,
+    )
+    if eight:
+        for i in range(5):
+            claude(row + 9 + i * 3, f"work-{i + 1}")
+
+
+def test_screen_home_scrolled_and_quota_problems():
+    for key in ("HOME-SCROLLED", "HOME-QUOTA-PROBLEMS"):
+        grid, frame = render_state(key)
+        exp = ExpectedScreen(48, 40)
+        exp.header_home(age="2 min ago")
+        if key == "HOME-SCROLLED":
+            assert frame.region("main").scroll == 9
+            start = 5
+        else:
+            _quota_rows(exp, problems=True)
+            start = 13
+        _fill_sample_pr_list(exp, start_row=start, width=48, max_row=40)
+        exp.assert_matches(grid)
+
+
+def test_screen_home_compact_36_and_47():
+    for width in (36, 47):
+        grid, _ = render_state("HOME", cols=width)
+        exp = ExpectedScreen(width, 40)
+        exp.header_home(age="2 min ago")
+        _quota_rows(exp)
+        _fill_sample_pr_list(exp, start_row=14, width=width, max_row=40)
+        exp.assert_matches(grid)
+
+
+def test_screen_wide_100x10_eight_agents_keys_and_wheel():
+    for empty in (True, False):
+        for wheel in (True, False):
+            app, cols, rows = build_state_app("WIDE-EIGHT-EMPTY" if empty else "WIDE-EIGHT")
+            ctx = _make_ctx(cols, rows)
+            ctx.frame = app.view(ctx).measure_frame(cols, rows)
+            if not wheel:
+                app.on_event(KeyEvent("right"), ctx)
+            page = ExpectedScreen(100, 30)
+            _quota_rows(page, col=50, eight=True)
+            for offset in range(20):
+                exp = ExpectedScreen(100, 10)
+                exp.header_home(age="updated 2 min ago", wide=True)
+                if empty:
+                    exp.put(4, 2, "No open pull request.", S_MUTED)
+                else:
+                    _fill_sample_pr_list(
+                        exp, start_row=4, width=50, max_row=10, first_selection="active" if wheel else "inactive"
+                    )
+                    exp.put(5, 9, "Restore the cursor after a split pane …", S_FG)
+                for r in range(4, 10):
+                    exp.put(r, 49, "│" if wheel else "┃", S_MUTED if wheel else S_ACCENT)
+                    exp.cells[r][50:] = page.cells[r + offset][50:]
+                grid = Grid(cols, rows)
+                ctx.frame = app.view(ctx).render(grid)
+                exp.assert_matches(grid)
+                app.on_event(MouseEvent("wheel_down", 5, 70) if wheel else KeyEvent("down"), ctx)
+            last = ctx.frame.region("detail").max_scroll
+            assert last == 19 if empty else last > 25
+            for _ in range(last):
+                app.on_event(MouseEvent("wheel_down", 5, 70) if wheel else KeyEvent("down"), ctx)
+            assert app._detail_scroll.offset == last
+            assert app._list_scroll.offset == 0
+            if not empty:
+                grid = Grid(cols, rows)
+                app.view(ctx).render(grid)
+                assert any(t.link == URL_GUIDE for t in grid.targets)
+            for _ in range(last):
+                app.on_event(MouseEvent("wheel_up", 5, 70) if wheel else KeyEvent("up"), ctx)
+            assert app._detail_scroll.offset == 0
+
+
 def test_screen_home_48x40():
     grid, _ = render_state("HOME")
     exp = ExpectedScreen(48, 40)
     exp.header_home(age="2 min ago", action="Refresh", wide=False)
-    _fill_sample_pr_list(exp, start_row=4, width=48, max_row=40)
+    _quota_rows(exp)
+    _fill_sample_pr_list(exp, start_row=14, width=48, max_row=40)
     exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
@@ -482,7 +662,10 @@ def test_screen_home_loading_48x40():
     grid, _ = render_state("HOME-LOADING")
     exp = ExpectedScreen(48, 40)
     exp.header_home(age="", action="Refreshing…", wide=False)
-    exp.put(4, 2, "Loading…", S_MUTED)
+    for i, name in enumerate(("Claude", "Codex", "Antigravity")):
+        exp.put(4 + i * 2, 2, name, S_STRONG)
+        exp.put(5 + i * 2, 4, "Loading…", S_MUTED)
+    exp.put(11, 2, "Loading…", S_MUTED)
     exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
@@ -491,7 +674,8 @@ def test_screen_home_empty_48x40():
     grid, _ = render_state("HOME-EMPTY")
     exp = ExpectedScreen(48, 40)
     exp.header_home(age="2 min ago", action="Refresh", wide=False)
-    exp.put(4, 2, "No open pull request.", S_MUTED)
+    _quota_rows(exp)
+    exp.put(14, 2, "No open pull request.", S_MUTED)
     exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
@@ -500,8 +684,9 @@ def test_screen_home_offline_48x40():
     grid, frame = render_state("HOME-OFFLINE")
     exp = ExpectedScreen(48, 40)
     exp.header_home(age="18 min ago", action="Refresh", wide=False)
-    exp.put(4, 2, "Could not reach GitHub.", S_DANGER)
-    _fill_sample_pr_list(exp, start_row=6, width=48, max_row=40)
+    _quota_rows(exp)
+    exp.put(14, 2, "Could not reach GitHub.", S_DANGER)
+    _fill_sample_pr_list(exp, start_row=16, width=48, max_row=40)
     exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets, regions=frame.regions)
 
@@ -511,8 +696,9 @@ def test_screen_home_config_48x40():
     exp = ExpectedScreen(48, 40)
     exp.header_home(age="", action="Refresh", wide=False)
     exp.put(4, 2, "config.json: exclude is not valid.", S_WARNING)
-    exp.put(6, 2, "Pull requests are not read. Fix config.json,", S_MUTED)
-    exp.put(7, 2, "then open Greenlight again.", S_MUTED)
+    _quota_rows(exp, row=6)
+    exp.put(16, 2, "Pull requests are not read. Fix config.json,", S_MUTED)
+    exp.put(17, 2, "then open Greenlight again.", S_MUTED)
     exp.assert_matches(grid)
     assert_narrow_targets_valid(grid.targets)
 
@@ -584,12 +770,12 @@ def test_screen_wide_home_120x40():
     _fill_sample_pr_list(exp, start_row=4, width=60, max_row=40, first_selection="active")
     for r in range(4, 40):
         exp.put(r, 59, "│", S_MUTED)
-    _fill_detail_284(exp, col=60, width=60, start_row=4, max_row=40, wide=True, gone=False)
+    _quota_rows(exp, col=60)
+    _fill_detail_284(exp, col=60, width=60, start_row=14, max_row=40, wide=True, gone=False)
     exp.assert_matches(grid)
 
 
 def test_screen_wide_detail_120x40():
-    # without quotas, WIDE-DETAIL is the wide screen with detail focused and `reed #284` first.
     grid, _ = render_state("WIDE-DETAIL")
     exp = ExpectedScreen(120, 40)
     exp.header_home(age="updated 2 min ago", action="Refresh", wide=True)
@@ -626,7 +812,8 @@ def test_screen_wide_no_browser_120x40():
     _fill_sample_pr_list(exp, start_row=4, width=60, max_row=39, first_selection="active")
     for r in range(4, 39):
         exp.put(r, 59, "│", S_MUTED)
-    _fill_detail_284(exp, col=60, width=60, start_row=4, max_row=39, wide=True, gone=False)
+    _quota_rows(exp, col=60)
+    _fill_detail_284(exp, col=60, width=60, start_row=14, max_row=39, wide=True, gone=False)
     exp.put(39, 2, "No browser on this host. Ctrl+click the button.", S_WARNING)
     exp.assert_matches(grid)
 
@@ -808,6 +995,8 @@ def test_kit_rules_p2_screens():
     for state in (
         "HOME",
         "HOME-LOADING",
+        "HOME-QUOTA-PROBLEMS",
+        "HOME-SCROLLED",
         "HOME-EMPTY",
         "HOME-OFFLINE",
         "HOME-CONFIG",
@@ -827,7 +1016,7 @@ def test_kit_rules_p2_screens():
 
     grid_loading, _ = render_state("HOME-LOADING")
     assert_only_theme_role_colors(grid_loading.render_diff(None, no_color=False))
-    assert_visible_text_present(grid_loading.plain_rows()[4:5], "Loading message")
+    assert_visible_text_present(grid_loading.plain_rows()[5:6], "Loading message")
 
     grid_home, _ = render_state("HOME")
     no_color_out = grid_home.render_diff(None, no_color=True).decode("utf-8")
@@ -864,3 +1053,23 @@ def test_scroll_state_keeps_pr_identity_across_add_remove_reorder():
 
     app, cols, rows = build_state_app("HOME")
     assert (cols, rows) == (48, 40) and len(app._ordered_prs) == 11
+
+
+def test_long_quota_label_minimum_bar_and_wrapped_expiry():
+    from greenlight.ui import QuotaGauge
+
+    grid = Grid(36, 5)
+    gauge = QuotaGauge("45 min", 80.5, 81, None, "resets in 23 h 59 min", "warning", False, "quota:short")
+    expired = QuotaGauge("Week", 90, 90, 1, "reset · waiting for a new reading", "normal", True, "quota:old")
+    assert gauge.measure(36) == gauge.draw(grid, 0, 0, 36) == 1
+    assert expired.measure(36) == expired.draw(grid, 1, 0, 36) == 2
+    exp = ExpectedScreen(36, 5)
+    exp.put(0, 4, "45 min", S_MUTED)
+    exp.put(0, 11, "▅▅▅▅", S_WARNING_B)
+    exp.put(0, 15, "▁", S_MUTED_B)
+    exp.put(0, 18, "81 %", S_WARNING_B)
+    exp.put(0, 24, "23 h 59 min", S_MUTED)
+    exp.put(1, 4, "Week", S_MUTED)
+    exp.put(1, 10, "reset · waiting for a new", S_MUTED)
+    exp.put(2, 10, "reading", S_MUTED)
+    exp.assert_matches(grid)

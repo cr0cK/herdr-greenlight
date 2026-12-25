@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render any MON-P2 screen state onto a Grid and print it as plain text.
+"""Render any MON screen state onto a Grid and print it as plain text.
 
 Usage:
     uv run --locked python tests/screen_dump.py [STATE ...] [--cols N] [--rows N] [--links]
@@ -18,10 +18,11 @@ if str(BIN_DIR) not in sys.path:
     sys.path.insert(0, str(BIN_DIR))
 
 from greenlight.app import MonitorApp  # noqa: E402
-from greenlight.config import Config, ConfigResult  # noqa: E402
+from greenlight.config import Agent, Config, ConfigResult  # noqa: E402
 from greenlight.events import KeyEvent  # noqa: E402
 from greenlight.loop import LoopContext  # noqa: E402
 from greenlight.prs import CheckSummary, PrSnapshot, PullRequest, PullRequestLabel  # noqa: E402
+from greenlight.quotas import SESSION, SLOTS, WEEK, Answer, Reading, Window  # noqa: E402
 from greenlight.ui import FrameInfo, Grid, tokens  # noqa: E402
 
 # Fixed reference clock for deterministic age rendering matching MON.html.
@@ -395,6 +396,10 @@ def _render_app(app: MonitorApp, cols: int, rows: int) -> tuple[Grid, FrameInfo]
 
 STATE_DEFAULTS: dict[str, tuple[int, int]] = {
     "HOME": (48, 40),
+    "HOME-SCROLLED": (48, 40),
+    "HOME-QUOTA-PROBLEMS": (48, 40),
+    "WIDE-EIGHT": (100, 10),
+    "WIDE-EIGHT-EMPTY": (100, 10),
     "HOME-LOADING": (48, 40),
     "HOME-EMPTY": (48, 40),
     "HOME-OFFLINE": (48, 40),
@@ -413,7 +418,53 @@ STATE_DEFAULTS: dict[str, tuple[int, int]] = {
 
 
 def build_state_app(name: str) -> tuple[MonitorApp, int, int]:
-    """Build a MonitorApp configured for the named MON-P2 screen state."""
+    key = name.upper()
+    base = {
+        "HOME-SCROLLED": "HOME",
+        "HOME-QUOTA-PROBLEMS": "HOME",
+        "WIDE-EIGHT": "HOME",
+        "WIDE-EIGHT-EMPTY": "HOME-EMPTY",
+    }.get(key, key)
+    app, cols, rows = _base_app(base)
+    if not key.startswith(("HOME", "WIDE")):
+        return app, cols, rows
+    cols, rows = STATE_DEFAULTS[key]
+    agents = [Agent(k, k) for k in ("claude", "codex", "agy")]
+    if key.startswith("WIDE-EIGHT"):
+        agents.extend(Agent("claude", f"work-{i}") for i in range(1, 6))
+    app.quotas.agents = dict.fromkeys(agents)
+    if key != "HOME-LOADING":
+        for agent in agents:
+            short, weekly, minutes, day, hour, minute = {
+                "claude": (42, 70, 120, 28, 7, 0),
+                "codex": (86, 53, 115, 28, 9, 0),
+                "agy": (18, 100, 77, 27, 18, 42),
+            }[agent.type]
+            first, second = SLOTS[agent.type]
+            session = Window(first, short, SESSION, int(MOCK_NOW + minutes * 60))
+            week = Window(second, weekly, WEEK, int(datetime(2026, 12, day, hour, minute).timestamp()))
+            reading = Reading(MOCK_NOW, Answer("ok", windows=(session, week)), MOCK_NOW)
+            if key == "HOME-QUOTA-PROBLEMS":
+                if agent.type == "claude":
+                    reading = Reading(MOCK_NOW, Answer("failed", "timed out", (week,)), MOCK_NOW - 7200)
+                elif agent.type == "codex":
+                    reading = Reading(MOCK_NOW, Answer("unavailable", "Not signed in. Run codex login."))
+                else:
+                    expired = Window(first, short, SESSION, int(MOCK_NOW))
+                    reading = Reading(MOCK_NOW, Answer("ok", windows=(expired, week)), MOCK_NOW)
+            app.quotas.readings[agent] = reading
+    if key in ("HOME-SCROLLED", "WIDE-DETAIL"):
+        ctx = _make_ctx(cols, rows)
+        ctx.frame = app.view(ctx).measure_frame(cols, rows)
+        if key == "HOME-SCROLLED":
+            app._list_scroll.to_end(ctx.frame.region("main"))
+        else:
+            app._detail_scroll.scroll_to(10, ctx.frame.region("detail"))
+    return app, cols, rows
+
+
+def _base_app(name: str) -> tuple[MonitorApp, int, int]:
+    """Build a MonitorApp configured for the named MON screen state."""
     key = name.upper()
     if key not in STATE_DEFAULTS:
         raise ValueError(f"Unknown state {name!r}; choose from {', '.join(STATE_DEFAULTS)}")
@@ -550,7 +601,7 @@ def format_grid(grid: Grid, *, title: str = "", show_links: bool = False) -> str
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Print rendered MON-P2 screen states as text.")
+    parser = argparse.ArgumentParser(description="Print rendered MON screen states as text.")
     parser.add_argument("states", nargs="*", help=f"State names ({', '.join(STATE_DEFAULTS)}); empty prints all.")
     parser.add_argument("--cols", type=int, default=None, help="Override terminal columns")
     parser.add_argument("--rows", type=int, default=None, help="Override terminal rows")
