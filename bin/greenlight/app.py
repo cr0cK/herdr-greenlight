@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable, Mapping
+from copy import copy
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -81,7 +82,7 @@ from greenlight.ui import (
 EMPTY_MESSAGE = "No open pull request."
 NO_AGENT_MESSAGE = "No agent found on this host."
 LOADING_MESSAGE = "Loading…"
-READ_AFTER_SETTINGS_MESSAGE = "Pull requests are read again when Settings closes."
+READ_AFTER_SETTINGS_MESSAGE = "Pull requests are read when Settings closes."
 DETAIL_GONE_MESSAGE = "No longer in the list: merged, closed or filtered out."
 
 PR_REFRESH_INTERVAL_S = 120.0
@@ -875,6 +876,8 @@ class MonitorApp:
             opening = self._settings_queue.submit(ctx)
             known = self._known_repositories()
             self.settings = SettingsPage(opening, repositories=Repositories(known, self._viewer_login))
+            if not self._on_quota(self._list_scroll):
+                self.settings.list_scroll = copy(self._list_scroll)
             self._layout_dirty = True
             return
         if key == "r":
@@ -1010,7 +1013,8 @@ class MonitorApp:
 
         if not self._ordered_prs:
             if self._pr_error is None:
-                waiting = READ_AFTER_SETTINGS_MESSAGE if self.settings and self._deferred_refresh else LOADING_MESSAGE
+                deferred = self.settings and self._deferred_refresh and self._fetch_in_flight is None
+                waiting = READ_AFTER_SETTINGS_MESSAGE if deferred else LOADING_MESSAGE
                 items.append(Message(EMPTY_MESSAGE if self._has_loaded else waiting))
             return items
 
@@ -1140,6 +1144,10 @@ class MonitorApp:
             self._layout_dirty = False
             if layout != "wide":
                 return self.settings.view()
+            if self._settings_queue.changing_filters:
+                # Not the old list, whose pull requests could be tapped: a failed save brings it back as it was.
+                waiting = Viewport(children=[Message(READ_AFTER_SETTINGS_MESSAGE)], region_id="loading")
+                return self.settings.view((Header(), waiting))
             header = Header(age=format_header_age(self._fetched_at, now, wide=True))
             children = self.build_pr_list_components(wide=True, now=now)
             left = Viewport(children=children, scroll=self._shown_list_scroll(), region_id="list")

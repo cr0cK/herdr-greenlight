@@ -2010,13 +2010,19 @@ class Columns:
     left: Viewport
     right: Viewport
     focus: FocusSide = "list"
+    # Fixed at the top of the right column, which scrolls under it.
+    right_banner: Message | None = None
+
+    def _banner_rows(self, height: int, right_width: int) -> int:
+        return min(height, self.right_banner.measure(right_width)) if self.right_banner else 0
 
     def measure_regions(self, row: int, col: int, height: int, width: int) -> tuple[ViewportRegion, ViewportRegion]:
         left_width = width // 2
         right_width = width - left_width
+        banner = self._banner_rows(height, right_width)
         return (
             self.left.measure_region(row, col, height, left_width),
-            self.right.measure_region(row, col + left_width, height, right_width),
+            self.right.measure_region(row + banner, col + left_width, height - banner, right_width),
         )
 
     def draw(self, grid: Grid, row: int, col: int, height: int, width: int) -> None:
@@ -2055,7 +2061,10 @@ class Columns:
             grid.fill_rect(row, divider_col, height, DIVIDER_WIDTH, DIVIDER_ACTIVE_CHAR, style=style_for("accent"))
         else:
             grid.fill_rect(row, divider_col, height, DIVIDER_WIDTH, DIVIDER_CHAR, style=style_for("muted"))
-        self.right.draw(grid, row, col + left_width, height, right_width)
+        banner = self._banner_rows(height, right_width)
+        if self.right_banner and banner:
+            self.right_banner.draw(grid, row, col + left_width, right_width)
+        self.right.draw(grid, row + banner, col + left_width, height - banner, right_width)
 
 
 @dataclass(frozen=True)

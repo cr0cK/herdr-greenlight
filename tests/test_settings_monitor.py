@@ -500,8 +500,19 @@ def test_search_with_only_refused_pull_requests_is_an_empty_list(isolated_env, n
 
 def test_wheel_scrolls_the_column_under_it_beside_wide_settings(isolated_env):
     app, ctx, _, _ = launch(isolated_env, {"order": [f"Team{i}" for i in range(20)]})
+    # Opened in the wide layout, it scrolls the list itself, which stays there after Back.
+    keys(app, ctx, "esc")
+    resize(app, ctx, 120, 12)
+    _render_app(app, 120, 12)
+    keys(app, ctx, "s")
+    app.on_event(MouseEvent("wheel_down", 6, 5), ctx)
+    keys(app, ctx, "esc")
+    assert app._list_scroll.offset == 1
+    keys(app, ctx, "s")
+    while any(key.startswith("settings:") for key, _ in ctx.submitted):
+        task(app, ctx, "settings")
     # Past 120 columns, the settings stay 60 wide, and the rest of their column scrolls them too.
-    for cols, over in ((120, 100), (200, 190)):
+    for cols, over in ((100, 50), (101, 50), (120, 100), (200, 190)):
         resize(app, ctx, cols, 12)
         settings, listed = app.settings.scroll.offset, app._shown_list_scroll().offset
         app.on_event(MouseEvent("wheel_down", 6, over), ctx)
@@ -532,6 +543,46 @@ def test_tap_on_the_list_beside_wide_settings(isolated_env):
     app.on_stop()
 
 
+def test_pending_filter_change_hides_the_list_and_a_failed_save_restores_it(isolated_env):
+    app, ctx, path, _ = launch(isolated_env, {})
+    task(app, ctx, "repositories")
+    keys(app, ctx, "esc")
+    resize(app, ctx, 120, 20)
+    _render_app(app, 120, 20)
+    keys(app, ctx, "down", "enter", "down")
+    before, _ = _render_app(app, 120, 20)
+    keys(app, ctx, "s")
+    task(app, ctx, "settings")
+    task(app, ctx, "repositories")
+    tap(app, ctx, "repository:avery/reed")
+    grid, _ = _render_app(app, 120, 20)
+    rows = grid.plain_rows()
+    assert "Pull requests are read when Settings closes." in rows[4][:60] and "updated" not in rows[1]
+    assert not [t for t in grid.targets if t.action == "select_pr"]
+    path.write_text("[]")
+    task(app, ctx, "settings")
+    # The warning is in the settings' column, and the list's one does not move.
+    rows = _render_app(app, 120, 20)[0].plain_rows()
+    assert "config.json could not be written." in rows[4][60:] and "avery · 5" in rows[4][:60]
+    path.write_text("{}")
+    keys(app, ctx, "esc")
+    assert _render_app(app, 120, 20)[0].cells == before.cells
+    app.on_stop()
+
+
+def test_list_beside_settings_is_loading_while_it_is_read(isolated_env):
+    app, ctx, _, _ = launch(isolated_env, {})
+    keys(app, ctx, "esc")
+    app._clear_pr_list()
+    keys(app, ctx, "r", "s")
+    resize(app, ctx, 120, 20)
+    app.on_event(TimerEvent("pr_refresh"), ctx)
+    assert "Loading…" in _render_app(app, 120, 20)[0].plain_rows()[4][:60]
+    task(app, ctx, "pr_fetch")
+    assert "River change" in "\n".join(_render_app(app, 120, 20)[0].plain_rows())
+    app.on_stop()
+
+
 def test_list_beside_settings_opened_on_a_phone_leaves_its_place_there(isolated_env):
     app, ctx, _, _ = launch(isolated_env, {})
     task(app, ctx, "repositories")
@@ -545,6 +596,9 @@ def test_list_beside_settings_opened_on_a_phone_leaves_its_place_there(isolated_
         keys(app, ctx, "s")
         task(app, ctx, "settings")
         resize(app, ctx, 120, 12)
+        # The first pull request in view stays in view.
+        first = next(row for row in before.plain_rows()[4:] if "#" in row).split()[1]
+        assert first in "\n".join(row[:60] for row in _render_app(app, 120, 12)[0].plain_rows()[4:7])
         for _ in range(4):
             app.on_event(MouseEvent("wheel_down", 6, 5), ctx)
             shown, _ = _render_app(app, 120, 12)
@@ -569,7 +623,7 @@ def test_list_beside_wide_settings_says_when_it_is_read_again(isolated_env):
     tap(app, ctx, "repository:avery/reed")
     task(app, ctx, "settings")
     rows = _render_app(app, 120, 40)[0].plain_rows()
-    assert "Pull requests are read again when Settings closes." in rows[4][:60]
+    assert "Pull requests are read when Settings closes." in rows[4][:60]
     assert "updated" not in rows[1]
     keys(app, ctx, "esc")
     rows = _render_app(app, 120, 40)[0].plain_rows()

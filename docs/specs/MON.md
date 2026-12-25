@@ -424,7 +424,7 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
     however recent.
   - An account or a repository changed empties the list, kept one included, and the detail with it. The
     pull requests are read again, once, when the page closes, never while it is open: the list beside it
-    reads `Pull requests are read again when Settings closes.`, then `Loading…`. When that read fails, its message is alone: what was left out never comes
+    reads `Pull requests are read when Settings closes.`, then `Loading…`. When that read fails, its message is alone: what was left out never comes
     back.
 - **What cannot be changed** is said in its place, and the file is left as it is (`SETTINGS-ERROR`):
   - a key that is not valid shows its line: for `hide_agents` in place of the boxes, for `threshold` in
@@ -434,7 +434,7 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
   - over 100 left out, the change is refused: `100 are left out already. Edit config.json to change more.`
   - a file that cannot be written, that stopped being valid meanwhile, or that has no directory (§2) gives
     `config.json could not be written.` and the control goes back. These last two show under the header,
-    until the next change.
+    in the right column in the wide layout, until the next change.
 - **Keys**: `↑` `↓` move from row to row, shown by the bar of §4 on the row of the text; `Space` or `Enter`
   ticks a box; `+` and `-` raise or lower the share. On an account, `-` is **↑** and `+` is **↓**, and the
   selection follows it. `PgUp`, `PgDn`, `Home`, `End`, `q` and `Ctrl+C` act as on the list.

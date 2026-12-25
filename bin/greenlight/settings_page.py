@@ -178,6 +178,5 @@ class SettingsPage:
         return Page(
             header=left_header,
             right_header=header,
-            banner=banner,
-            wide=Columns(left=left, right=body, focus="detail"),
+            wide=Columns(left=left, right=body, focus="detail", right_banner=banner),
         )
