@@ -92,12 +92,13 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
   phone's. The background is the terminal's own everywhere, since the 16 hold no tint of it, but under a
   label or a badge, and under **Open on GitHub**, drawn in reverse. Only a label, a badge and a status sign
   have a color of their own (§5). A color never says something alone: a sign or a word says it too.
-- **Each role has its color**, held by `tokens.py`: accent cyan; success and additions green; warning, a detail's
-  `Draft` and the pending yellow; danger and deletions red; branches and code magenta; a link blue and
-  underlined. Strong text is the default color in bold, muted text the default one dim, since a theme's
-  bright black can be unreadable. All are the normal colors, never the bright ones.
-- With `NO_COLOR` set, no color is written, a label's or a badge's included, which is then drawn in reverse, as **Open on
-  GitHub** is. Bold, dim, italic, underline and reverse stay.
+- **Each role has its color**, held by `tokens.py`: accent cyan; success, additions and **Open on
+  GitHub** green; warning, a detail's `Draft` and the pending yellow; danger and deletions red; branches
+  and code magenta; a link blue and underlined. Strong text is the default color in bold, muted text the
+  default one dim, since a theme's bright black can be unreadable. All are the normal colors, never the
+  bright ones.
+- With `NO_COLOR` set, no color is written, a label's or a badge's included, which is then drawn in
+  reverse, as **Open on GitHub** is. Bold, dim, italic, underline and reverse stay.
 - **Text from outside** (titles, labels, names, descriptions, messages of a command) has its control
   characters removed before it is drawn, so it can never drive the terminal. A line break in a
   one-line text is a space.

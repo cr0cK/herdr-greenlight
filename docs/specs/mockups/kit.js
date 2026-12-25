@@ -136,7 +136,7 @@
         css: `:host { display: grid; place-items: center; height: calc(3 * var(--row));
           font-weight: bold; cursor: pointer; }
           :host([variant="primary"]) { width: calc(24 * var(--cell)); margin-inline: calc(2 * var(--cell)); color: var(--bg);
-            background: linear-gradient(var(--accent), var(--accent)) no-repeat center / 100% calc(2 * var(--row)); }
+            background: linear-gradient(var(--success), var(--success)) no-repeat center / 100% calc(2 * var(--row)); }
           :host([variant="secondary"]) { box-sizing: border-box;
             justify-items: end; padding-right: calc(2 * var(--cell)); color: var(--accent); }
           :host([size="adjustment"]) { width: calc(6 * var(--cell)); height: calc(2 * var(--row)); align-items: start; }

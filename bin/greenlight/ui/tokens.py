@@ -139,7 +139,7 @@ ROLE_STYLES: dict[str, Style] = {
     "muted_strong": Style(dim=True, bold=True),
     "accent": Style(fg=ANSI_CYAN),
     "accent_strong": Style(fg=ANSI_CYAN, bold=True),
-    "primary_button": Style(fg=ANSI_CYAN, bold=True, reverse=True),
+    "primary_button": Style(fg=ANSI_GREEN, bold=True, reverse=True),
     "success": Style(fg=ANSI_GREEN),
     "success_strong": Style(fg=ANSI_GREEN, bold=True),
     "added": Style(fg=ANSI_GREEN),

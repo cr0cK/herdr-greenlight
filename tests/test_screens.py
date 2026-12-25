@@ -27,7 +27,7 @@ S_MUTED = Style(dim=True)
 S_MUTED_B = Style(dim=True, bold=True)
 S_ACCENT = Style(fg=36)
 S_ACCENT_B = Style(fg=36, bold=True)
-S_PRIMARY_BTN = Style(fg=36, bold=True, reverse=True)
+S_PRIMARY_BTN = Style(fg=32, bold=True, reverse=True)
 S_SUCCESS = Style(fg=32)
 S_SUCCESS_B = Style(fg=32, bold=True)
 S_WARNING = Style(fg=33)
@@ -148,10 +148,10 @@ class ExpectedScreen:
             self.put(row, rule_start, "─" * rule_len, S_MUTED)
 
     def open_button(self, top_row: int, left_col: int, url: str) -> None:
-        self.put(top_row, left_col, "▄" * 24, S_ACCENT, url)
+        self.put(top_row, left_col, "▄" * 24, S_SUCCESS, url)
         self.put(top_row + 1, left_col, " " * 24, S_PRIMARY_BTN, url)
         self.put(top_row + 1, left_col + 5, "Open on GitHub", S_PRIMARY_BTN, url)
-        self.put(top_row + 2, left_col, "▀" * 24, S_ACCENT, url)
+        self.put(top_row + 2, left_col, "▀" * 24, S_SUCCESS, url)
 
     def assert_matches(self, grid: Grid) -> None:
         assert (grid.cols, grid.rows) == (self.cols, self.rows)

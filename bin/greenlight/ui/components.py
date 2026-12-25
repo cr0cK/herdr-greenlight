@@ -188,15 +188,15 @@ class Button:
             usable = max(MIN_TAP_COLS, width - 2 * INSET_X)
             btn_w = min(PRIMARY_BUTTON_WIDTH, usable)
             btn_col = col + INSET_X
-            accent = style_for("accent")
+            edge = style_for("success")
             fill = style_for("primary_button")
             text = truncate_visible(self.label, max(1, btn_w - 2))
             pad_total = max(0, btn_w - display_width(text))
             pad_left = pad_total // 2
-            grid.fill_rect(row, btn_col, 1, btn_w, HALF_BOTTOM_CHAR, style=accent, link=self.url)
+            grid.fill_rect(row, btn_col, 1, btn_w, HALF_BOTTOM_CHAR, style=edge, link=self.url)
             grid.fill_rect(row + 1, btn_col, 1, btn_w, " ", style=fill, link=self.url)
             grid.put_text(row + 1, btn_col + pad_left, text, style=fill, link=self.url, max_width=btn_w)
-            grid.fill_rect(row + 2, btn_col, 1, btn_w, HALF_TOP_CHAR, style=accent, link=self.url)
+            grid.fill_rect(row + 2, btn_col, 1, btn_w, HALF_TOP_CHAR, style=edge, link=self.url)
             grid.register_target(
                 HitTarget(
                     id=self._id(),
