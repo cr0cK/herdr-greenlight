@@ -7,7 +7,7 @@ import time
 
 import pytest
 from greenlight.events import KeyEvent, MouseEvent
-from greenlight.ui import Grid, Heading, PullRequestItem, ScrollState, Viewport
+from greenlight.ui import Grid, Heading, Label, PullRequestItem, ScrollState, Viewport
 from greenlight.ui.tokens import Style
 from screen_dump import _make_ctx, build_state_app, render_state
 from test_kit_rules import (
@@ -27,7 +27,7 @@ S_MUTED = Style(dim=True)
 S_MUTED_B = Style(dim=True, bold=True)
 S_ACCENT = Style(fg=36)
 S_ACCENT_B = Style(fg=36, bold=True)
-S_PRIMARY_BTN = Style(fg=36, bold=True, reverse=True)
+S_PRIMARY_BTN = Style(fg=32, bold=True, reverse=True)
 S_SUCCESS = Style(fg=32)
 S_SUCCESS_B = Style(fg=32, bold=True)
 S_WARNING = Style(fg=33)
@@ -37,6 +37,19 @@ S_DANGER_B = Style(fg=31, bold=True)
 S_BRANCH = Style(fg=35)
 S_CODE = Style(fg=35)
 S_LINK = Style(fg=34, underline=True)
+
+# Status signs and badges keep the GNOME extension's colors.
+G_GREEN = Style(bold=True, rgb_fg=(0x26, 0xA2, 0x69))
+G_YELLOW = Style(bold=True, rgb_fg=(0xE5, 0xA5, 0x0A))
+G_RED = Style(bold=True, rgb_fg=(0xE0, 0x1B, 0x24))
+G_GREY = Style(bold=True, rgb_fg=(0x77, 0x76, 0x7B))
+_WHITE = (0xFF, 0xFF, 0xFF)
+B_NUMBER = Style(bold=True, rgb_fg=_WHITE, rgb_bg=(0x3C, 0x52, 0x68))
+B_READY = Style(bold=True, rgb_fg=_WHITE, rgb_bg=(0x31, 0x5B, 0x7E))
+B_GREY = Style(bold=True, rgb_fg=_WHITE, rgb_bg=(0x55, 0x56, 0x5E))
+B_GREEN = Style(bold=True, rgb_fg=_WHITE, rgb_bg=(0x27, 0x67, 0x46))
+B_YELLOW = Style(bold=True, rgb_fg=_WHITE, rgb_bg=(0x80, 0x5D, 0x0C))
+B_RED = Style(bold=True, rgb_fg=_WHITE, rgb_bg=(0x92, 0x2C, 0x31))
 
 # Independent label styles from docs/specs/mockups/kit.js sample colors & ITU-R BT.601 brightness > 150.
 L_FIX = Style(rgb_fg=(0x10, 0x15, 0x1D), rgb_bg=(0xFF, 0xD0, 0xC9))
@@ -99,6 +112,34 @@ class ExpectedScreen:
         self.put(1, col + 16, repo_num, S_STRONG)
         self.put(2, 0, "─" * self.cols, S_MUTED)
 
+    def badge(self, row: int, col: int, text: str, style: Style) -> int:
+        edge = Style(rgb_fg=style.rgb_bg)
+        return self.put_runs(row, col, [("▐", edge), (text, style), ("▌", edge)])
+
+    def pull_request(
+        self, row: int, width: int, number: int, title: str, status: str, ci: str, line: str, age: str, sel: str = "off"
+    ) -> None:
+        """Put a list row: `title` and `line` as they are cut at this width, `line`'s badges in brackets."""
+        sign, sign_st, ci_st = _STATUSES[status]
+        if sel != "off":
+            bar, bar_st = ("▌", S_ACCENT) if sel == "active" else ("│", S_MUTED)
+            self.put(row, 0, bar, bar_st)
+            self.put(row + 1, 0, bar, bar_st)
+        self.put(row, 2, sign, sign_st)
+        x = self.badge(row, 4, f"#{number}", B_NUMBER)
+        self.put(row, x + 1, title, S_STRONG)
+        self.badge(row, width - 2 - len(ci) - 2, ci, ci_st)
+        x = 4
+        for piece in re.findall(r"\[[^]]+\]|\S+", line):
+            text = piece.strip("[]")
+            x = (
+                self.badge(row + 1, x, text, _BADGES[text.split()[-1]])
+                if piece[0] == "["
+                else self.put(row + 1, x, text, S_MUTED)
+            )
+            x += 1
+        self.put(row + 1, width - 2 - len(age), age, S_MUTED)
+
     def heading(self, row: int, col: int, width: int, text: str) -> None:
         end = self.put(row, col + 2, text, S_ACCENT_B)
         rule_start = end + 1
@@ -107,10 +148,10 @@ class ExpectedScreen:
             self.put(row, rule_start, "─" * rule_len, S_MUTED)
 
     def open_button(self, top_row: int, left_col: int, url: str) -> None:
-        self.put(top_row, left_col, "▄" * 24, S_ACCENT, url)
+        self.put(top_row, left_col, "▄" * 24, S_SUCCESS, url)
         self.put(top_row + 1, left_col, " " * 24, S_PRIMARY_BTN, url)
         self.put(top_row + 1, left_col + 5, "Open on GitHub", S_PRIMARY_BTN, url)
-        self.put(top_row + 2, left_col, "▀" * 24, S_ACCENT, url)
+        self.put(top_row + 2, left_col, "▀" * 24, S_SUCCESS, url)
 
     def assert_matches(self, grid: Grid) -> None:
         assert (grid.cols, grid.rows) == (self.cols, self.rows)
@@ -132,6 +173,159 @@ class ExpectedScreen:
                 )
 
 
+_BADGES = {
+    "Ready": B_READY,
+    "Draft": B_GREY,
+    "failed": B_RED,
+    "pending": B_YELLOW,
+    "skipped": B_GREY,
+    "cancelled": B_GREY,
+    "fix": L_FIX,
+    "ui": L_UI,
+    "tests": L_TESTS,
+    "docs": L_DOCS,
+    "build": L_BUILD,
+}
+_STATUSES = {
+    "passed": ("●", G_GREEN, B_GREEN),
+    "pending": ("●", G_YELLOW, B_YELLOW),
+    "failed": ("●", G_RED, B_RED),
+    "none": ("●", G_GREY, B_GREY),
+    "cancelled": ("⊘", G_GREY, B_GREY),
+    "skipped": ("\u2013", G_GREY, B_GREY),
+    "unavailable": ("?", G_GREY, B_GREY),
+}
+
+# Each sample pull request: its status, its CI, its age, then its title and second line as each list width cuts them.
+_SAMPLE_ROWS = {
+    284: (
+        "failed",
+        "CI 6/9",
+        "2 min",
+        {
+            36: ("Restore the c…", "reed [Ready] [1 failed]"),
+            47: ("Restore the cursor after…", "reed [Ready] [1 failed]"),
+            48: ("Restore the cursor after …", "reed [Ready] [1 failed] [1 pending]"),
+            50: ("Restore the cursor after a …", "reed [Ready] [1 failed] [1 pending]"),
+            60: ("Restore the cursor after a split pane…", "reed [Ready] [1 failed] [1 pending] [1 skipped]"),
+        },
+    ),
+    281: (
+        "passed",
+        "CI 8/8",
+        "14 min",
+        {
+            36: ("Keep search h…", "reed [Ready] [ui]"),
+            47: ("Keep search history acro…", "reed [Ready] [ui]"),
+            48: ("Keep search history acros…", "reed [Ready] [ui]"),
+            50: ("Keep search history across …", "reed [Ready] [ui]"),
+            60: ("Keep search history across tabs", "reed [Ready] [ui]"),
+        },
+    ),
+    76: (
+        "pending",
+        "CI 3/5",
+        "38 min",
+        {
+            36: ("Align 雪 in th…", "i… [Draft] [2 pending]"),
+            47: ("Align 雪 in the preview c…", "icebox [Draft] [2 pending]"),
+            48: ("Align 雪 in the preview co…", "icebox [Draft] [2 pending] [tests]"),
+            60: ("Align 雪 in the preview column", "icebox [Draft] [2 pending] [tests]"),
+        },
+    ),
+    275: (
+        "cancelled",
+        "CI 1/4",
+        "1 h",
+        {
+            36: ("Rebuild the r…", "reed [Ready]"),
+            47: ("Rebuild the release arch…", "reed [Ready] [3 cancelled] [build]"),
+            48: ("Rebuild the release archi…", "reed [Ready] [3 cancelled] [build]"),
+            60: ("Rebuild the release archive", "reed [Ready] [3 cancelled] [build]"),
+        },
+    ),
+    69: (
+        "none",
+        "No CI",
+        "3 h",
+        {
+            36: ("Document the ke…", "icebox [Ready] [docs]"),
+            47: ("Document the key bindings", "icebox [Ready] [docs]"),
+            48: ("Document the key bindings", "icebox [Ready] [docs]"),
+            60: ("Document the key bindings", "icebox [Ready] [docs]"),
+        },
+    ),
+    912: (
+        "skipped",
+        "CI 0/2",
+        "4 h",
+        {
+            36: ("Update the sa…", "twill [Ready] [2 skipped]"),
+            47: ("Update the sample worksp…", "twill [Ready] [2 skipped] [docs]"),
+            48: ("Update the sample workspa…", "twill [Ready] [2 skipped] [docs]"),
+            60: ("Update the sample workspace", "twill [Ready] [2 skipped] [docs]"),
+        },
+    ),
+    909: (
+        "unavailable",
+        "CI ?",
+        "6 h",
+        {
+            36: ("Keep filters on…", "twill [Draft] [ui] +1"),
+            47: ("Keep filters on refresh", "twill [Draft] [ui] [tests]"),
+            48: ("Keep filters on refresh", "twill [Draft] [ui] [tests]"),
+            60: ("Keep filters on refresh", "twill [Draft] [ui] [tests]"),
+        },
+    ),
+    128: (
+        "pending",
+        "CI 2/4",
+        "8 h",
+        {
+            36: ("Cache the fil…", "sprig [Ready] [2 pending]"),
+            47: ("Cache the file index", "sprig [Ready] [2 pending] [build]"),
+            48: ("Cache the file index", "sprig [Ready] [2 pending] [build]"),
+            60: ("Cache the file index", "sprig [Ready] [2 pending] [build]"),
+        },
+    ),
+    903: (
+        "failed",
+        "CI 4/5",
+        "1 d",
+        {
+            36: ("Retry interru…", "twill [Ready] [1 failed]"),
+            47: ("Retry interrupted uploads", "twill [Ready] [1 failed] [fix]"),
+            48: ("Retry interrupted uploads", "twill [Ready] [1 failed] [fix]"),
+            60: ("Retry interrupted uploads", "twill [Ready] [1 failed] [fix]"),
+        },
+    ),
+    121: (
+        "none",
+        "No CI",
+        "2 d",
+        {
+            36: ("Describe the i…", "sprig [Ready] [docs]"),
+            47: ("Describe the import format", "sprig [Ready] [docs]"),
+            48: ("Describe the import format", "sprig [Ready] [docs]"),
+            60: ("Describe the import format", "sprig [Ready] [docs]"),
+        },
+    ),
+    118: (
+        "passed",
+        "CI 4/4",
+        "3 d",
+        {
+            36: ("Sort folders …", "sprig [Ready] [ui]"),
+            47: ("Sort folders by name", "sprig [Ready] [ui]"),
+            48: ("Sort folders by name", "sprig [Ready] [ui]"),
+            60: ("Sort folders by name", "sprig [Ready] [ui]"),
+        },
+    ),
+}
+_SAMPLE_GROUPS = (("avery", (284, 281, 76, 275, 69)), ("acme", (912, 909, 128, 903, 121, 118)))
+_ICEBOX = (76, 69)
+
+
 def _fill_sample_pr_list(
     exp: ExpectedScreen,
     *,
@@ -142,246 +336,27 @@ def _fill_sample_pr_list(
     without: str = "",
 ) -> None:
     """Populate the 11 fictional PRs from docs/specs/mockups/MON.html onto `exp`, but those of repository `without`."""
-    wide = width >= 60
+    page = ExpectedScreen(width, 40)
+    row = start_row
+    for owner, numbers in _SAMPLE_GROUPS:
+        kept = [n for n in numbers if without != "icebox" or n not in _ICEBOX]
+        page.heading(row, 0, width, f"{owner} · {len(kept)}")
+        row += 1
+        for number in kept:
+            if row >= max_row:
+                break
+            status, ci, age, cuts = _SAMPLE_ROWS[number]
+            title, line = cuts[width]
+            sel = first_selection if number == 284 else "off"
+            page.pull_request(row, width, number, title, status, ci, line, age, sel)
+            row += 3
+    for r in range(start_row, max_row):
+        exp.cells[r][:width] = page.cells[r]
 
-    def _pr(
-        r: int,
-        sign: str,
-        sign_st: Style,
-        num: str,
-        title: str,
-        row2_runs: list[tuple[str, Style] | tuple[str, Style, str]],
-        sel: str = "off",
-    ) -> int:
-        if row2_runs[0][0] == without:
-            return 0
-        if width == 36:
-            title = {
-                "#284": "Restore the cursor after…",
-                "#281": "Keep search history acro…",
-                "#76": "Align 雪 in the preview c…",
-                "#275": "Rebuild the release arch…",
-                "#912": "Update the sample worksp…",
-            }.get(num, title)
-            if num == "#284":
-                row2_runs = [*row2_runs[:8], ("+3", S_MUTED)]
-            elif num in ("#76", "#909"):
-                row2_runs = row2_runs[:7]
-        elif width == 47 and num == "#284":
-            title = "Restore the cursor after a split pa…"
-            row2_runs = [*row2_runs[:10], ("+2", S_MUTED)]
-        if r < max_row:
-            if sel == "active":
-                exp.put(r, 0, "▌", S_ACCENT)
-            elif sel == "inactive":
-                exp.put(r, 0, "│", S_MUTED)
-            exp.put(r, 2, sign, sign_st)
-            x = exp.put(r, 4, num, S_STRONG)
-            exp.put(r, x + 1, title, S_FG)
-        if r + 1 < max_row:
-            if sel == "active":
-                exp.put(r + 1, 0, "▌", S_ACCENT)
-            elif sel == "inactive":
-                exp.put(r + 1, 0, "│", S_MUTED)
-            exp.put_runs(r + 1, 4, row2_runs)
-        return 3
 
-    r = start_row
-    if r < max_row:
-        exp.heading(r, 0, width, "avery · 3" if without == "icebox" else "avery · 5")
-    r += 1
-    r += _pr(
-        r,
-        "✗",
-        S_DANGER_B,
-        "#284",
-        "Restore the cursor after a split pane closes" if wide else "Restore the cursor after a split pan…",
-        [
-            ("reed", S_MUTED),
-            ("  ", S_FG),
-            ("CI 6/9", S_DANGER_B),
-            ("  ", S_FG),
-            ("2 min", S_MUTED),
-            ("  ", S_FG),
-            (" fix ", L_FIX),
-            (" ", S_FG),
-            (" ui ", L_UI),
-            (" ", S_FG),
-            (" tests ", L_TESTS),
-            (" ", S_FG),
-            (" docs ", L_DOCS) if wide else ("+1", S_MUTED),
-        ],
-        sel=first_selection,
-    )
-    r += _pr(
-        r,
-        "✓",
-        S_SUCCESS_B,
-        "#281",
-        "Keep search history across tabs",
-        [
-            ("reed", S_MUTED),
-            ("  ", S_FG),
-            ("CI 8/8", S_SUCCESS_B),
-            ("  ", S_FG),
-            ("14 min", S_MUTED),
-            ("  ", S_FG),
-            (" ui ", L_UI),
-        ],
-    )
-    r += _pr(
-        r,
-        "●",
-        S_WARNING_B,
-        "#76",
-        "Align 雪 in the preview column",
-        [
-            ("icebox", S_MUTED),
-            ("  ", S_FG),
-            ("Draft", S_WARNING),
-            ("  ", S_FG),
-            ("CI 3/5", S_WARNING_B),
-            ("  ", S_FG),
-            ("38 min", S_MUTED),
-            ("  ", S_FG),
-            (" tests ", L_TESTS),
-        ],
-    )
-    r += _pr(
-        r,
-        "⊘",
-        S_MUTED_B,
-        "#275",
-        "Rebuild the release archive",
-        [
-            ("reed", S_MUTED),
-            ("  ", S_FG),
-            ("CI 1/4", S_MUTED_B),
-            ("  ", S_FG),
-            ("1 h", S_MUTED),
-            ("  ", S_FG),
-            (" build ", L_BUILD),
-        ],
-    )
-    r += _pr(
-        r,
-        "·",
-        S_MUTED_B,
-        "#69",
-        "Document the key bindings",
-        [
-            ("icebox", S_MUTED),
-            ("  ", S_FG),
-            ("No checks", S_MUTED_B),
-            ("  ", S_FG),
-            ("3 h", S_MUTED),
-            ("  ", S_FG),
-            (" docs ", L_DOCS),
-        ],
-    )
-    if r < max_row:
-        exp.heading(r, 0, width, "acme · 6")
-    r += 1
-    r += _pr(
-        r,
-        "\u2013",
-        S_MUTED_B,
-        "#912",
-        "Update the sample workspace",
-        [
-            ("twill", S_MUTED),
-            ("  ", S_FG),
-            ("CI 0/2", S_MUTED_B),
-            ("  ", S_FG),
-            ("4 h", S_MUTED),
-            ("  ", S_FG),
-            (" docs ", L_DOCS),
-        ],
-    )
-    r += _pr(
-        r,
-        "?",
-        S_MUTED_B,
-        "#909",
-        "Keep filters on refresh",
-        [
-            ("twill", S_MUTED),
-            ("  ", S_FG),
-            ("Draft", S_WARNING),
-            ("  ", S_FG),
-            ("CI ?", S_MUTED_B),
-            ("  ", S_FG),
-            ("6 h", S_MUTED),
-            ("  ", S_FG),
-            (" ui ", L_UI),
-            (" ", S_FG),
-            (" tests ", L_TESTS),
-        ],
-    )
-    r += _pr(
-        r,
-        "●",
-        S_WARNING_B,
-        "#128",
-        "Cache the file index",
-        [
-            ("sprig", S_MUTED),
-            ("  ", S_FG),
-            ("CI 2/4", S_WARNING_B),
-            ("  ", S_FG),
-            ("8 h", S_MUTED),
-            ("  ", S_FG),
-            (" build ", L_BUILD),
-        ],
-    )
-    r += _pr(
-        r,
-        "✗",
-        S_DANGER_B,
-        "#903",
-        "Retry interrupted uploads",
-        [
-            ("twill", S_MUTED),
-            ("  ", S_FG),
-            ("CI 4/5", S_DANGER_B),
-            ("  ", S_FG),
-            ("1 d", S_MUTED),
-            ("  ", S_FG),
-            (" fix ", L_FIX),
-        ],
-    )
-    r += _pr(
-        r,
-        "·",
-        S_MUTED_B,
-        "#121",
-        "Describe the import format",
-        [
-            ("sprig", S_MUTED),
-            ("  ", S_FG),
-            ("No checks", S_MUTED_B),
-            ("  ", S_FG),
-            ("2 d", S_MUTED),
-            ("  ", S_FG),
-            (" docs ", L_DOCS),
-        ],
-    )
-    r += _pr(
-        r,
-        "✓",
-        S_SUCCESS_B,
-        "#118",
-        "Sort folders by name",
-        [
-            ("sprig", S_MUTED),
-            ("  ", S_FG),
-            ("CI 4/4", S_SUCCESS_B),
-            ("  ", S_FG),
-            ("3 d", S_MUTED),
-            ("  ", S_FG),
-            (" ui ", L_UI),
-        ],
-    )
+def _label(name: str, style: Style) -> list[tuple[str, Style]]:
+    edge = Style(rgb_fg=style.rgb_bg)
+    return [("▐", edge), (name, style), ("▌", edge)]
 
 
 def _fill_detail_284(
@@ -426,25 +401,25 @@ def _fill_detail_284(
     _put_if(
         r + 3,
         [
-            (" fix ", L_FIX),
+            *_label("fix", L_FIX),
             (" ", S_FG),
-            (" ui ", L_UI),
+            *_label("ui", L_UI),
             (" ", S_FG),
-            (" tests ", L_TESTS),
+            *_label("tests", L_TESTS),
             (" ", S_FG),
-            (" docs ", L_DOCS),
+            *_label("docs", L_DOCS),
         ],
     )
     r += 5  # row +4 is blank gap above Checks
 
-    _put_if(r, [("✗ Checks failed", S_DANGER_B)])
+    _put_if(r, [("●", G_RED), (" ", S_FG), ("Checks failed", S_DANGER_B)])
     if wide:
         _put_if(r + 1, [("▅" * 37, S_SUCCESS), ("▅" * 6, S_DANGER), ("▅" * 6, S_WARNING), ("▁" * 7, S_MUTED)])
     else:
         _put_if(r + 1, [("▅" * 29, S_SUCCESS), ("▅" * 5, S_DANGER), ("▅" * 5, S_WARNING), ("▁" * 5, S_MUTED)])
     _put_if(r + 2, [("6 passed · 1 failed · 1 pending · 1 skipped", S_FG)])
-    _put_if(r + 3, [("✗", S_DANGER_B), (" test / split panes", S_FG)])
-    _put_if(r + 4, [("●", S_WARNING_B), (" build / macOS", S_FG)])
+    _put_if(r + 3, [("✗", G_RED), (" test / split panes", S_FG)])
+    _put_if(r + 4, [("●", G_YELLOW), (" build / macOS", S_FG)])
     r += 6  # blank gap below Checks
 
     if r + 2 < max_row:
@@ -624,7 +599,6 @@ def test_screen_wide_100x10_eight_agents_keys_and_wheel():
                     _fill_sample_pr_list(
                         exp, start_row=4, width=50, max_row=10, first_selection="active" if wheel else "inactive"
                     )
-                    exp.put(5, 9, "Restore the cursor after a split pane …", S_FG)
                 for r in range(4, 10):
                     exp.put(r, 49, "│" if wheel else "┃", S_MUTED if wheel else S_ACCENT)
                     exp.cells[r][50:] = page.cells[r + offset][50:]
@@ -722,8 +696,8 @@ def test_screen_detail_green_48x40():
         2,
         [("search/history → main", S_BRANCH), ("  ", S_FG), ("+18", S_SUCCESS_B), (" ", S_FG), ("\u22123", S_DANGER)],
     )
-    exp.put(7, 2, " ui ", L_UI)
-    exp.put(9, 2, "✓ Checks green", S_SUCCESS_B)
+    exp.badge(7, 2, "ui", L_UI)
+    exp.put_runs(9, 2, [("●", G_GREEN), (" ", S_FG), ("Checks green", S_SUCCESS_B)])
     exp.put(10, 2, "▅" * 44, S_SUCCESS)
     exp.put(11, 2, "8 passed", S_FG)
     exp.open_button(13, 2, URL_281)
@@ -751,8 +725,8 @@ def test_screen_detail_unavailable_48x40():
     exp.put_runs(
         6, 2, [("fix/filters → main", S_BRANCH), ("  ", S_FG), ("+34", S_SUCCESS_B), (" ", S_FG), ("\u22128", S_DANGER)]
     )
-    exp.put_runs(7, 2, [(" ui ", L_UI), (" ", S_FG), (" tests ", L_TESTS)])
-    exp.put(9, 2, "? Checks unavailable", S_MUTED_B)
+    exp.put_runs(7, 2, [*_label("ui", L_UI), (" ", S_FG), *_label("tests", L_TESTS)])
+    exp.put_runs(9, 2, [("?", G_GREY), (" ", S_FG), ("Checks unavailable", S_MUTED_B)])
     exp.open_button(11, 2, URL_909)
     exp.put(15, 2, "No description.", S_FG)
     exp.assert_matches(grid)
@@ -825,46 +799,23 @@ def test_screen_wide_no_browser_120x40():
 
 def _fill_list_30_end_column(exp: ExpectedScreen, *, width: int) -> None:
     """Populate the visible tail of the 30-PR list scrolled to its end (PR #282 row 2 through cap message)."""
-    # Row 4 shows the second line of PR #282 (19th PR, index 18); row 5 is its blank third line.
-    exp.put_runs(
-        4,
-        4,
-        [
-            ("twill", S_MUTED),
-            ("  ", S_FG),
-            ("CI 4/4", S_SUCCESS_B),
-            ("  ", S_FG),
-            ("19 min", S_MUTED),
-            ("  ", S_FG),
-            (" ui ", L_UI),
-        ],
-    )
-    row = 6
-    for i in range(19, 30):
-        number = 300 - i
-        is_draft = i % 7 == 0
-        is_last = i == 29
-        if is_last:
-            exp.put(row, 0, "▌", S_ACCENT)
-            exp.put(row + 1, 0, "▌", S_ACCENT)
-        exp.put(row, 2, "✓", S_SUCCESS_B)
-        x = exp.put(row, 4, f"#{number}", S_STRONG)
-        exp.put(row, x + 1, f"Pull request number {i + 1:02d}", S_FG)
-        row2: list[tuple[str, Style] | tuple[str, Style, str]] = [("twill", S_MUTED), ("  ", S_FG)]
-        if is_draft:
-            row2.extend([("Draft", S_WARNING), ("  ", S_FG)])
-        row2.extend(
-            [
-                ("CI 4/4", S_SUCCESS_B),
-                ("  ", S_FG),
-                (f"{i + 1} min", S_MUTED),
-                ("  ", S_FG),
-                (" ui ", L_UI),
-            ]
+    page = ExpectedScreen(width, 40)
+    for i in range(18, 30):
+        state = "Draft" if i % 7 == 0 else "Ready"
+        page.pull_request(
+            3 + (i - 18) * 3,
+            width,
+            300 - i,
+            f"Pull request number {i + 1:02d}",
+            "passed",
+            "CI 4/4",
+            f"twill [{state}] [ui]",
+            f"{i + 1} min",
+            sel="active" if i == 29 else "off",
         )
-        exp.put_runs(row + 1, 4, row2)
-        row += 3
-    assert row == 39
+    # Row 4 shows the second line of PR #282 (19th PR, index 18).
+    for r in range(4, 39):
+        exp.cells[r][:width] = page.cells[r]
     exp.put(39, 2, "Showing the 30 most recently updated of 35.", S_MUTED)
 
 
@@ -891,8 +842,8 @@ def test_screen_30_prs_scrolled_to_end():
         62,
         [("feat/pr-30 → main", S_BRANCH), ("  ", S_FG), ("+39", S_SUCCESS_B), (" ", S_FG), ("\u22122", S_DANGER)],
     )
-    exp_w.put(8, 62, " ui ", L_UI)
-    exp_w.put(10, 62, "✓ Checks green", S_SUCCESS_B)
+    exp_w.badge(8, 62, "ui", L_UI)
+    exp_w.put_runs(10, 62, [("●", G_GREEN), (" ", S_FG), ("Checks green", S_SUCCESS_B)])
     exp_w.put(11, 62, "▅" * 56, S_SUCCESS)
     exp_w.put(12, 62, "4 passed", S_FG)
     exp_w.open_button(14, 62, url_271)
@@ -916,24 +867,24 @@ def test_screen_detail_compact_36_and_47_cols():
         12,
         2,
         [
-            (" fix ", L_FIX),
+            *_label("fix", L_FIX),
             (" ", S_FG),
-            (" ui ", L_UI),
+            *_label("ui", L_UI),
             (" ", S_FG),
-            (" tests ", L_TESTS),
+            *_label("tests", L_TESTS),
             (" ", S_FG),
-            (" docs ", L_DOCS),
+            *_label("docs", L_DOCS),
         ],
     )
     exp_36.put_runs(
-        13, 2, [(" build ", L_BUILD), (" ", S_FG), (" security ", L_SECURITY), (" ", S_FG), ("+2", S_MUTED)]
+        13, 2, [*_label("build", L_BUILD), (" ", S_FG), *_label("security", L_SECURITY), (" ", S_FG), ("+2", S_MUTED)]
     )
-    exp_36.put(15, 2, "✗ Checks failed", S_DANGER_B)
+    exp_36.put_runs(15, 2, [("●", G_RED), (" ", S_FG), ("Checks failed", S_DANGER_B)])
     exp_36.put_runs(16, 2, [("▅" * 21, S_SUCCESS), ("▅" * 4, S_DANGER), ("▅" * 4, S_WARNING), ("▁" * 3, S_MUTED)])
     exp_36.put(17, 2, "6 passed · 1 failed · 1 pending", S_FG)
     exp_36.put(18, 2, "1 skipped", S_FG)
-    exp_36.put_runs(19, 2, [("✗", S_DANGER_B), (" test / split panes", S_FG)])
-    exp_36.put_runs(20, 2, [("●", S_WARNING_B), (" build / macOS", S_FG)])
+    exp_36.put_runs(19, 2, [("✗", G_RED), (" test / split panes", S_FG)])
+    exp_36.put_runs(20, 2, [("●", G_YELLOW), (" build / macOS", S_FG)])
     exp_36.open_button(22, 2, URL_284)
     exp_36.put(26, 2, "What changed", S_ACCENT_B)
     exp_36.put(28, 2, "Closing a split used to send the", S_FG)
@@ -964,23 +915,23 @@ def test_screen_detail_compact_36_and_47_cols():
         12,
         2,
         [
-            (" fix ", L_FIX),
+            *_label("fix", L_FIX),
             (" ", S_FG),
-            (" ui ", L_UI),
+            *_label("ui", L_UI),
             (" ", S_FG),
-            (" tests ", L_TESTS),
+            *_label("tests", L_TESTS),
             (" ", S_FG),
-            (" docs ", L_DOCS),
+            *_label("docs", L_DOCS),
             (" ", S_FG),
-            (" build ", L_BUILD),
+            *_label("build", L_BUILD),
         ],
     )
-    exp_47.put_runs(13, 2, [(" security ", L_SECURITY), (" ", S_FG), ("+2", S_MUTED)])
-    exp_47.put(15, 2, "✗ Checks failed", S_DANGER_B)
+    exp_47.put_runs(13, 2, [*_label("security", L_SECURITY), (" ", S_FG), ("+2", S_MUTED)])
+    exp_47.put_runs(15, 2, [("●", G_RED), (" ", S_FG), ("Checks failed", S_DANGER_B)])
     exp_47.put_runs(16, 2, [("▅" * 29, S_SUCCESS), ("▅" * 5, S_DANGER), ("▅" * 5, S_WARNING), ("▁" * 4, S_MUTED)])
     exp_47.put(17, 2, "6 passed · 1 failed · 1 pending · 1 skipped", S_FG)
-    exp_47.put_runs(18, 2, [("✗", S_DANGER_B), (" test / split panes", S_FG)])
-    exp_47.put_runs(19, 2, [("●", S_WARNING_B), (" build / macOS", S_FG)])
+    exp_47.put_runs(18, 2, [("✗", G_RED), (" test / split panes", S_FG)])
+    exp_47.put_runs(19, 2, [("●", G_YELLOW), (" build / macOS", S_FG)])
     exp_47.open_button(21, 2, URL_284)
     exp_47.put(25, 2, "What changed", S_ACCENT_B)
     exp_47.put(27, 2, "Closing a split used to send the cursor to", S_FG)
@@ -1031,6 +982,35 @@ def test_kit_rules_p2_screens():
     assert ";7m" in no_color_out
 
 
+def test_pull_request_line_keeps_the_count_that_names_its_status():
+    def second_line(width: int, status: str, **counts: int) -> str:
+        grid = Grid(width, 3)
+        PullRequestItem(status, 3209, "Title", "a-long-repository", "18/54", "3 min", **counts).draw(grid, 0, 0, width)
+        return grid.plain_rows()[1].rstrip()
+
+    counts = {"failed": 2, "pending": 18, "skipped": 33}
+    assert second_line(80, "failed", **counts).split() == [
+        "a-long-repository",
+        *("▐Ready▌", "▐2", "failed▌", "▐18", "pending▌", "▐33", "skipped▌", "3", "min"),
+    ]
+    assert second_line(48, "failed", **counts) == second_line(48, "failed", failed=2)
+    assert second_line(48, "pending", pending=18, skipped=33) == second_line(48, "pending", pending=18)
+    assert "▐18 pending▌" in second_line(36, "pending", pending=18)
+    assert "skipped" not in second_line(36, "passed", skipped=33)
+
+    # An old pull request's long age leaves no room for the state beside the count.
+    grid = Grid(36, 3)
+    PullRequestItem("failed", 9, "Title", "reed", "1/2", "Dec 24, 2025", failed=1).draw(grid, 0, 0, 36)
+    assert grid.plain_rows()[1] == "    reed ▐1 failed▌   Dec 24, 2025  "
+
+
+def test_label_is_drawn_in_reverse_without_color():
+    for swatch in ("ffd0c9", None):
+        grid = Grid(10, 1)
+        assert Label("fix", swatch).draw_inline(grid, 0, 0, 10) == 5
+        assert re.search(r"\x1b\[0;(2;)?7mfix", grid.render_diff(None, no_color=True).decode("utf-8"))
+
+
 def test_scroll_state_keeps_pr_identity_across_add_remove_reorder():
     state = ScrollState()
     pr_a = PullRequestItem("passed", 1, "PR A", "r", "1/1", "1 min", scroll_key="pr:a/r#1")
@@ -1044,17 +1024,17 @@ def test_scroll_state_keeps_pr_identity_across_add_remove_reorder():
     state.scroll_to(4, region)
     g1 = Grid(48, 6)
     Viewport(children=children1, scroll=state).draw(g1, 0, 0, 6, 48)
-    assert "#2 PR B" in g1.plain_rows()[0]
+    assert "▐#2▌ PR B" in g1.plain_rows()[0]
 
     children2 = [Heading("a · 5", scroll_key="heading:a"), pr_new, pr_a, pr_b, pr_c, pr_d]
     g2 = Grid(48, 6)
     Viewport(children=children2, scroll=state).draw(g2, 0, 0, 6, 48)
-    assert "#2 PR B" in g2.plain_rows()[0]
+    assert "▐#2▌ PR B" in g2.plain_rows()[0]
 
     children3 = [Heading("a · 5", scroll_key="heading:a"), pr_new, pr_a, pr_c, pr_b, pr_d]
     g3 = Grid(48, 6)
     Viewport(children=children3, scroll=state).draw(g3, 0, 0, 6, 48)
-    assert "#2 PR B" in g3.plain_rows()[0]
+    assert "▐#2▌ PR B" in g3.plain_rows()[0]
 
     app, cols, rows = build_state_app("HOME")
     assert (cols, rows) == (48, 40) and len(app._ordered_prs) == 11

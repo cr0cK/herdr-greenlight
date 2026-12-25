@@ -1,19 +1,28 @@
 // The viewer checks the state tree before custom elements render their shadow roots.
 (() => {
   const statuses = {
-    failed: ['✗', 'danger', 'Checks failed'],
-    pending: ['●', 'warning', 'Checks in progress'],
-    cancelled: ['⊘', 'muted', 'Checks cancelled'],
-    passed: ['✓', 'success', 'Checks green'],
-    skipped: ['–', 'muted', 'Checks skipped'],
-    unavailable: ['?', 'muted', 'Checks unavailable'],
-    none: ['·', 'muted', 'No checks'],
+    failed: ['●', 'danger', 'Checks failed', 'danger'],
+    pending: ['●', 'warning', 'Checks in progress', 'warning'],
+    cancelled: ['⊘', 'muted', 'Checks cancelled', 'neutral'],
+    passed: ['●', 'success', 'Checks green', 'success'],
+    skipped: ['–', 'muted', 'Checks skipped', 'neutral'],
+    unavailable: ['?', 'muted', 'Checks unavailable', 'neutral'],
+    none: ['●', 'muted', 'No checks', 'neutral'],
   };
   const status = Object.keys(statuses);
-  const signs = Object.entries(statuses).map(([key, [sign, role]]) => `
+  const signs = Object.entries(statuses).map(([key, [sign, role, , color]]) => `
     :host([status="${key}"]) .ci { color: var(--${role}); }
-    :host([status="${key}"]) .sign::before { content: "${sign}"; }
+    :host([status="${key}"]) .badge.ci { background: var(--badge-${color}); }
+    :host([status="${key}"]) .sign::before { content: "${sign}"; color: var(--sign-${color}); }
     :host([status="${key}"]) .${key} { display: inline; }`).join('');
+  // The GNOME extension's colors, identical in both themes.
+  const signColors = { success: '#26a269', warning: '#e5a50a', danger: '#e01b24', neutral: '#77767b' };
+  const badgeColors = { number: '#3c5268', ready: '#315b7e', neutral: '#55565e', success: '#276746',
+    warning: '#805d0c', danger: '#922c31' };
+  const prefixed = (prefix, colors) =>
+    Object.fromEntries(Object.entries(colors).map(([key, value]) => [prefix + key, value]));
+  // A filled background ends in half cells.
+  const filled = 'padding-inline: calc(var(--cell) / 2); margin-inline: calc(var(--cell) / 2);';
   // Sample GitHub data, identical in both themes. The terminal reads these from each PR.
   const labels = { fix: '#ffd0c9', ui: '#50389b', tests: '#b8e4ff', docs: '#21594b', build: '#ffe099' };
   const badges = Object.entries(labels).map(([key, hex]) => {
@@ -50,7 +59,7 @@
         },
       },
       {
-        rule: 'Only a label has a color of its own. Everything else uses theme colors by role.',
+        rule: 'Only a label, a badge and a status sign have a color of their own. Everything else uses theme colors by role.',
         enforced: 'tests/test_kit_rules.py',
         check: el => !el.matches('x-label') && [...el.attributes].some(a =>
           /^(color|background|ink|swatch)$/.test(a.name) || /^#[0-9a-f]{6}$/i.test(a.value)),
@@ -64,7 +73,7 @@
     ],
     tokens: {
       cell: '9px', row: '20px', 'font-size': '15px', 'font-family': '"Source Code Pro", monospace',
-      ...Object.fromEntries(Object.entries(labels).map(([key, value]) => ['label-' + key, value])),
+      ...prefixed('label-', labels), ...prefixed('sign-', signColors), ...prefixed('badge-', badgeColors),
       'label-dark': '#10151d', 'label-light': '#ffffff',
     },
     themes: {
@@ -127,7 +136,7 @@
         css: `:host { display: grid; place-items: center; height: calc(3 * var(--row));
           font-weight: bold; cursor: pointer; }
           :host([variant="primary"]) { width: calc(24 * var(--cell)); margin-inline: calc(2 * var(--cell)); color: var(--bg);
-            background: linear-gradient(var(--accent), var(--accent)) no-repeat center / 100% calc(2 * var(--row)); }
+            background: linear-gradient(var(--success), var(--success)) no-repeat center / 100% calc(2 * var(--row)); }
           :host([variant="secondary"]) { box-sizing: border-box;
             justify-items: end; padding-right: calc(2 * var(--cell)); color: var(--accent); }
           :host([size="adjustment"]) { width: calc(6 * var(--cell)); height: calc(2 * var(--row)); align-items: start; }
@@ -260,33 +269,44 @@
         note: 'Takes the 6-hex GitHub color (swatch_hex) and picks dark or light ink by ITU-R BT.601 brightness > 150, falling back to a dim reverse neutral badge when missing or malformed; drawn in reverse under NO_COLOR.',
         attrs: { swatch: ['neutral', ...Object.keys(labels)] },
         sample: 'fix',
-        css: `:host { display: inline-block; padding-inline: var(--cell);
+        css: `:host { display: inline-block; ${filled}
           background: var(--muted); color: var(--bg); } ${badges}`,
       },
       'x-pull-request': {
-        summary: 'Three-row list target with check summary and labels',
+        summary: 'Three-row list target with badges and labels',
         source: 'bin/greenlight/ui/components.py#PullRequestItem',
-        note: 'Draws the status sign, number and truncated title inline on row 0; row 1 fits labels and +N, dropping labels then truncating the repository name at 36-47 columns. Selection bar appears on both text rows.',
+        note: 'Row 0: the status sign, the number, the title cut before the CI badge at the right edge. Row 1: the repository, Ready or Draft, the counts that are not zero, the labels and +N, and the age at the right edge. A line too short drops the labels, then the counts from the last but the one that names a failed or pending status, then cuts the repository, then drops Ready or Draft. Its badges are Badge in components.py. Selection bar appears on both text rows.',
         attrs: { status, selection: ['off', 'active', 'inactive'], draft: ['no', 'yes'] },
-        props: ['number', 'repo', 'count', 'age'],
-        html: '<div><b class="gutter"></b><b class="ci sign"></b><strong>#{{number}}</strong> <slot name="title"></slot></div>' +
-          '<div><b class="gutter"></b>  {{repo}}<span></span>  <b class="ci summary"><em>CI {{count}}</em></b>  {{age}}  <slot></slot></div>',
+        props: ['number', 'repo', 'count', 'failed', 'pending', 'skipped', 'cancelled', 'age'],
+        html: '<div><b class="gutter"></b><b class="sign"></b><b class="badge number">#{{number}}</b> <slot name="title"></slot><b class="badge ci"><em>CI {{count}}</em></b></div>' +
+          '<div><b class="gutter"></b>  {{repo}}<b class="badge state"></b>' +
+          ['failed', 'pending', 'skipped', 'cancelled'].map(key => `<b class="badge n-${key}">{{${key}}} ${key}</b>`).join('') +
+          ' <slot></slot><span>{{age}}</span></div>',
         css: `${signs}
-          :host { padding-right: calc(2 * var(--cell)); display: block; height: calc(3 * var(--row)); cursor: pointer; }
-          div { ${line} } .gutter, .sign { display: inline-block; width: calc(2 * var(--cell)); }
-          strong { color: var(--strong); } div + div { color: var(--muted); }
-          :host([draft="yes"]) span::after { content: "  Draft"; color: var(--draft); }
+          :host { display: block; height: calc(3 * var(--row)); cursor: pointer; }
+          div { ${line} position: relative; } .gutter, .sign { display: inline-block; width: calc(2 * var(--cell)); }
+          div + div { color: var(--muted); }
+          span, .badge.ci { position: absolute; right: calc(2 * var(--cell)); }
+          .badge { display: inline-block; ${filled} color: var(--label-light); }
+          div + div .badge { margin-left: calc(1.5 * var(--cell)); }
+          .badge.ci { margin-right: calc(var(--cell) / 2); color: var(--label-light) !important; }
+          .number { background: var(--badge-number); }
+          .state { background: var(--badge-ready); } .state::before { content: "Ready"; }
+          :host([draft="yes"]) .state { background: var(--badge-neutral); }
+          :host([draft="yes"]) .state::before { content: "Draft"; }
+          .n-failed { background: var(--badge-danger); } .n-pending { background: var(--badge-warning); }
+          .n-skipped, .n-cancelled { background: var(--badge-neutral); }
+          ${['failed', 'pending', 'skipped', 'cancelled'].map(key => `:host(:not([${key}])) .n-${key}`).join(', ')} { display: none; }
           :host([selection="inactive"]) .gutter::before { content: "│"; color: var(--muted); }
           :host([selection="active"]) .gutter::before { content: "▌"; color: var(--accent); }
-          :host([status="none"]) .summary em { display: none; }
-          em { font-style: normal; }
-          :host([status="none"]) .summary::after { content: "No checks"; color: var(--muted); font-weight: bold; }`,
+          em { font-style: normal; } :host([status="none"]) em { display: none; }
+          :host([status="none"]) .badge.ci::after { content: "No CI"; }`,
       },
       'x-title': {
         summary: 'Pull request title, shortened in the list and complete in detail',
         source: 'bin/greenlight/ui/components.py#Title',
         note: 'Used as a standalone wrapped bold component in the detail view; PullRequestItem truncates the list title inline.',
-        css: ':host { display: inline-block; vertical-align: top; } :host(:not([slot])) { display: block; ' + inset + 'font-weight: bold; color: var(--strong); }',
+        css: ':host { display: inline-block; vertical-align: top; font-weight: bold; color: var(--strong); } :host(:not([slot])) { display: block; ' + inset + '}',
       },
       'x-metadata': {
         summary: 'State, author, branches, diff and labels',
@@ -317,7 +337,7 @@
         note: 'Wraps long check names with hanging indent aligned after the status sign.',
         attrs: { status: ['failed', 'pending'] },
         html: '<b class="ci sign"></b> <slot></slot>',
-        css: signs,
+        css: signs + ':host([status="failed"]) .sign::before { content: "✗"; }',
       },
       'x-description': {
         summary: 'Rendered Markdown body',

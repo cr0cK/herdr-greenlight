@@ -29,9 +29,12 @@ from greenlight.ui.tokens import (
     ARROW_RIGHT,
     BACK_BUTTON_WIDTH,
     BACK_MIN_WIDTH,
+    BADGE_LEFT_CHAR,
+    BADGE_RIGHT_CHAR,
     BAR_EMPTY_CHAR,
     BAR_FILLED_CHAR,
     BULLET_CHAR,
+    CHECK_SIGNS,
     COMPACT_ACTION_GAP,
     COMPACT_MAX_WIDTH,
     DETAIL_BLOCK_GAP,
@@ -82,7 +85,10 @@ from greenlight.ui.tokens import (
     TASK_UNCHECKED_MARKER,
     WIDE_BREAKPOINT,
     Style,
+    badge_edge_style,
+    badge_style,
     label_style,
+    status_sign_style,
     style_for,
 )
 
@@ -182,15 +188,15 @@ class Button:
             usable = max(MIN_TAP_COLS, width - 2 * INSET_X)
             btn_w = min(PRIMARY_BUTTON_WIDTH, usable)
             btn_col = col + INSET_X
-            accent = style_for("accent")
+            edge = style_for("success")
             fill = style_for("primary_button")
             text = truncate_visible(self.label, max(1, btn_w - 2))
             pad_total = max(0, btn_w - display_width(text))
             pad_left = pad_total // 2
-            grid.fill_rect(row, btn_col, 1, btn_w, HALF_BOTTOM_CHAR, style=accent, link=self.url)
+            grid.fill_rect(row, btn_col, 1, btn_w, HALF_BOTTOM_CHAR, style=edge, link=self.url)
             grid.fill_rect(row + 1, btn_col, 1, btn_w, " ", style=fill, link=self.url)
             grid.put_text(row + 1, btn_col + pad_left, text, style=fill, link=self.url, max_width=btn_w)
-            grid.fill_rect(row + 2, btn_col, 1, btn_w, HALF_TOP_CHAR, style=accent, link=self.url)
+            grid.fill_rect(row + 2, btn_col, 1, btn_w, HALF_TOP_CHAR, style=edge, link=self.url)
             grid.register_target(
                 HitTarget(
                     id=self._id(),
@@ -502,6 +508,20 @@ def quota_section(rows: Sequence[AgentName | QuotaGauge | Message]) -> list[Comp
     return [*rows[:-1], replace(rows[-1], gap="row")]
 
 
+def _draw_filled(grid: Grid, row: int, col: int, text: str, style: Style, max_width: int) -> int:
+    """Draw `text` on a filled background that ends in half cells, and return the cells it took."""
+    if max_width <= 0:
+        return 0
+    if max_width <= 2 * LABEL_PAD_X:
+        return grid.put_text(row, col, truncate_visible(text, max_width), style=style, max_width=max_width)
+    text = truncate_visible(text, max_width - 2 * LABEL_PAD_X)
+    edge = badge_edge_style(style)
+    cursor = col + grid.put_text(row, col, BADGE_LEFT_CHAR, style=edge)
+    cursor += grid.put_text(row, cursor, text, style=style)
+    cursor += grid.put_text(row, cursor, BADGE_RIGHT_CHAR, style=edge)
+    return cursor - col
+
+
 @dataclass(frozen=True)
 class Label:
     """GitHub label badge with ITU-R BT.601 brightness-based ink (MON §5)."""
@@ -513,24 +533,26 @@ class Label:
         return display_width(sanitize(self.name)) + 2 * LABEL_PAD_X
 
     def draw_inline(self, grid: Grid, row: int, col: int, max_width: int) -> int:
-        if max_width <= 0:
-            return 0
-        clean = sanitize(self.name)
-        style = label_style(self.swatch_hex)
-        if max_width <= 2 * LABEL_PAD_X:
-            text = truncate_visible(clean, max_width)
-            return grid.put_text(row, col, text, style=style, max_width=max_width)
-        inner_max = max_width - 2 * LABEL_PAD_X
-        text = truncate_visible(clean, inner_max)
-        total_w = display_width(text) + 2 * LABEL_PAD_X
-        grid.fill_rect(row, col, 1, total_w, " ", style=style)
-        grid.put_text(row, col + LABEL_PAD_X, text, style=style, max_width=inner_max)
-        return total_w
+        return _draw_filled(grid, row, col, sanitize(self.name), label_style(self.swatch_hex), max_width)
+
+
+@dataclass(frozen=True)
+class Badge:
+    """Short state or count on a filled background, in a color of the design system (MON §5)."""
+
+    text: str
+    color: str
+
+    def cell_width(self) -> int:
+        return display_width(self.text) + 2 * LABEL_PAD_X
+
+    def draw_inline(self, grid: Grid, row: int, col: int, max_width: int) -> int:
+        return _draw_filled(grid, row, col, self.text, badge_style(self.color), max_width)
 
 
 @dataclass(frozen=True)
 class PullRequestItem:
-    """Three-row pull request list target with status sign, metadata, labels, and selection bar."""
+    """Three-row pull request list target with status sign, badges, labels, and selection bar."""
 
     status: CheckStatus
     number: int
@@ -538,6 +560,10 @@ class PullRequestItem:
     repo: str
     ci_count: str
     age: str
+    failed: int = 0
+    pending: int = 0
+    skipped: int = 0
+    cancelled: int = 0
     labels: Sequence[Label] = ()
     total_labels: int = 0
     scroll_key: str | None = None
@@ -555,9 +581,7 @@ class PullRequestItem:
         return PR_ROW_HEIGHT
 
     def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
-        sign, role, _ = STATUS_META[self.status]
-        status_style = style_for(role)
-        strong = style_for("strong")
+        sign, _, _, status_color = STATUS_META[self.status]
         muted = style_for("muted")
 
         # Selection bar occupies col 0 on rows 0 and 1 (MON §4).
@@ -570,26 +594,26 @@ class PullRequestItem:
             grid.put_text(row + 1, col, SELECTION_INACTIVE_CHAR, style=muted, max_width=1)
 
         right_edge = col + max(0, width - INSET_X)
-        # Row 0: status sign + `#<number> <title>`.
+        # Row 0: status sign, `#<number>` badge, title, and the CI badge at the right edge.
         sign_col = col + GUTTER_WIDTH
         if sign_col < right_edge:
-            grid.put_text(row, sign_col, sign, style=status_style, max_width=right_edge - sign_col)
+            grid.put_text(row, sign_col, sign, style=status_sign_style(self.status), max_width=right_edge - sign_col)
 
-        cursor = col + GUTTER_WIDTH + SIGN_WIDTH
-        num_str = f"#{self.number}"
-        if cursor < right_edge:
-            num_w = grid.put_text(row, cursor, num_str, style=strong, max_width=right_edge - cursor)
-            cursor += num_w + 1
-        if cursor < right_edge:
-            title_avail = right_edge - cursor
-            clean_title = truncate_visible(sanitize(self.title), title_avail)
-            grid.put_text(row, cursor, clean_title, style=style_for("fg"), max_width=title_avail)
+        start = sign_col + SIGN_WIDTH
+        number = Badge(f"#{self.number}", "number")
+        cursor = start + number.draw_inline(grid, row, start, right_edge - start) + LABEL_GAP
+        ci = Badge("No CI" if self.status == "none" else f"CI {self.ci_count}", status_color)
+        ci_col = right_edge - ci.cell_width()
+        if ci_col >= cursor:
+            ci.draw_inline(grid, row, ci_col, right_edge - ci_col)
+            title_avail = ci_col - LABEL_GAP - cursor
+            if title_avail > 0:
+                title = truncate_visible(sanitize(self.title), title_avail)
+                grid.put_text(row, cursor, title, style=style_for("strong"), max_width=title_avail)
 
-        # Row 1: `<repo>  [Draft  ]<CI>  <age>  [labels +N]`.
-        row2_start = col + GUTTER_WIDTH + SIGN_WIDTH
-        avail = max(0, right_edge - row2_start)
-        if avail > 0:
-            self._draw_second_row(grid, row + 1, row2_start, avail, width, status_style, muted)
+        # Row 1: repository, state, check counts and labels, and the age at the right edge.
+        if right_edge > start:
+            self._draw_second_row(grid, row + 1, start, right_edge, width)
 
         grid.register_target(
             HitTarget(
@@ -604,114 +628,71 @@ class PullRequestItem:
         )
         return PR_ROW_HEIGHT
 
-    def _draw_second_row(
-        self,
-        grid: Grid,
-        row: int,
-        start_col: int,
-        avail: int,
-        total_width: int,
-        status_style: Style,
-        muted: Style,
-    ) -> None:
-        clean_repo = sanitize(self.repo)
-        ci_text = "No checks" if self.status == "none" else f"CI {self.ci_count}"
+    def _count_badges(self) -> list[Badge]:
+        counts = (
+            (self.failed, "failed", "danger"),
+            (self.pending, "pending", "warning"),
+            (self.skipped, "skipped", "neutral"),
+            (self.cancelled, "cancelled", "neutral"),
+        )
+        return [Badge(f"{count} {word}", color) for count, word, color in counts if count > 0]
+
+    def _draw_second_row(self, grid: Grid, row: int, start_col: int, right_edge: int, total_width: int) -> None:
+        muted = style_for("muted")
         clean_age = sanitize(self.age)
-
-        suffix_w = 0
-        if self.draft:
-            suffix_w += FIELD_GAP + display_width("Draft")
-        suffix_w += FIELD_GAP + display_width(ci_text)
         if clean_age:
-            suffix_w += FIELD_GAP + display_width(clean_age)
+            age_col = max(start_col, right_edge - display_width(clean_age))
+            grid.put_text(row, age_col, clean_age, style=muted, max_width=right_edge - age_col)
+            right_edge = age_col - FIELD_GAP
+        avail = right_edge - start_col
+        if avail <= 0:
+            return
 
+        # MON §3: a line too short drops the labels, then the counts from the last, then cuts the repository,
+        # then drops the state. The count that names a failed or pending status stays: its sign only has a color.
+        clean_repo = sanitize(self.repo)
+        badges = [Badge("Draft", "neutral") if self.draft else Badge("Ready", "ready"), *self._count_badges()]
+        all_badges = len(badges)
+        kept = 2 if self.status in ("failed", "pending") else 1
         repo_w = display_width(clean_repo)
+        while len(badges) > kept and repo_w + _badges_width(badges) > avail:
+            badges.pop()
+        if len(badges) > 1 and _badges_width(badges) > avail:
+            del badges[0]
+        repo_budget = avail - _badges_width(badges)
         cursor = start_col
-        right_edge = start_col + avail
+        if repo_budget > 0:
+            cursor += grid.put_text(
+                row, cursor, truncate_visible(clean_repo, repo_budget), style=muted, max_width=repo_budget
+            )
+        for badge in badges:
+            cursor += LABEL_GAP
+            cursor += badge.draw_inline(grid, row, cursor, right_edge - cursor)
+        if len(badges) == all_badges:
+            self._draw_labels(grid, row, cursor, right_edge, total_width)
 
-        # MON §3: compact widths drop labels first, then truncate the end of the repository name.
-        if repo_w + suffix_w > avail:
-            repo_budget = max(0, avail - suffix_w)
-            if repo_budget > 0:
-                repo_str = truncate_visible(clean_repo, repo_budget)
-                cursor += grid.put_text(row, cursor, repo_str, style=muted, max_width=right_edge - cursor)
-            self._draw_row2_suffix(grid, row, cursor, right_edge, ci_text, clean_age, status_style, muted)
-            return
-
-        cursor += grid.put_text(row, cursor, clean_repo, style=muted, max_width=right_edge - cursor)
-        cursor = self._draw_row2_suffix(grid, row, cursor, right_edge, ci_text, clean_age, status_style, muted)
-
-        total_lbls = max(self.total_labels, len(self.labels))
-        rem_w = right_edge - cursor - FIELD_GAP
-        if total_lbls <= 0 or rem_w <= 0:
-            return
-
-        best_k = 0
-        for k in range(len(self.labels), 0, -1):
-            needed = sum(lbl.cell_width() for lbl in self.labels[:k]) + LABEL_GAP * (k - 1)
-            overflow = total_lbls - k
-            if overflow > 0:
-                needed += LABEL_GAP + display_width(f"+{overflow}")
-            if needed <= rem_w:
-                best_k = k
-                break
-
-        if best_k > 0:
-            cursor += FIELD_GAP
-            for idx, lbl in enumerate(self.labels[:best_k]):
-                if idx > 0:
-                    cursor += LABEL_GAP
-                cursor += lbl.draw_inline(grid, row, cursor, right_edge - cursor)
-            overflow = total_lbls - best_k
-            if overflow > 0 and cursor + LABEL_GAP < right_edge:
+    def _draw_labels(self, grid: Grid, row: int, cursor: int, right_edge: int, total_width: int) -> None:
+        total = max(self.total_labels, len(self.labels))
+        for shown in range(len(self.labels), -1, -1):
+            overflow = f"+{total - shown}" if total > shown else ""
+            # A compact width shows no lone `+N` (MON §3).
+            if (not overflow and not shown) or (not shown and total_width <= COMPACT_MAX_WIDTH):
+                return
+            labels = self.labels[:shown]
+            needed = _badges_width(labels) + (LABEL_GAP + display_width(overflow) if overflow else 0)
+            if needed > right_edge - cursor:
+                continue
+            for label in labels:
                 cursor += LABEL_GAP
-                grid.put_text(row, cursor, f"+{overflow}", style=muted, max_width=right_edge - cursor)
-        elif total_width > COMPACT_MAX_WIDTH:
-            overflow_str = f"+{total_lbls}"
-            if display_width(overflow_str) <= rem_w:
-                grid.put_text(
-                    row, cursor + FIELD_GAP, overflow_str, style=muted, max_width=right_edge - cursor - FIELD_GAP
-                )
+                cursor += label.draw_inline(grid, row, cursor, right_edge - cursor)
+            if overflow:
+                grid.put_text(row, cursor + LABEL_GAP, overflow, style=style_for("muted"))
+            return
 
-    def _draw_row2_suffix(
-        self,
-        grid: Grid,
-        row: int,
-        cursor: int,
-        right_edge: int,
-        ci_text: str,
-        clean_age: str,
-        status_style: Style,
-        muted: Style,
-    ) -> int:
-        if self.draft and cursor + FIELD_GAP < right_edge:
-            cursor += FIELD_GAP
-            cursor += grid.put_text(
-                row,
-                cursor,
-                truncate_visible("Draft", right_edge - cursor),
-                style=style_for("draft"),
-                max_width=right_edge - cursor,
-            )
-        if cursor + FIELD_GAP < right_edge:
-            cursor += FIELD_GAP
-            cursor += grid.put_text(
-                row,
-                cursor,
-                truncate_visible(ci_text, right_edge - cursor),
-                style=status_style,
-                max_width=right_edge - cursor,
-            )
-        if clean_age and cursor + FIELD_GAP < right_edge:
-            cursor += FIELD_GAP
-            cursor += grid.put_text(
-                row,
-                cursor,
-                truncate_visible(clean_age, right_edge - cursor),
-                style=muted,
-                max_width=right_edge - cursor,
-            )
-        return cursor
+
+def _badges_width(badges: Sequence[Badge | Label]) -> int:
+    """Cells the badges take, each after its gap."""
+    return sum(LABEL_GAP + badge.cell_width() for badge in badges)
 
 
 @dataclass(frozen=True)
@@ -927,10 +908,10 @@ class CheckItem:
         return len(self._lines(width))
 
     def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
-        sign, role, _ = STATUS_META[self.status]
+        sign = CHECK_SIGNS[self.status]
         usable = max(1, width - 2 * INSET_X - SIGN_WIDTH)
         lines = self._lines(width)
-        grid.put_text(row, col + INSET_X, sign, style=style_for(role), max_width=SIGN_WIDTH)
+        grid.put_text(row, col + INSET_X, sign, style=status_sign_style(self.status), max_width=SIGN_WIDTH)
         for idx, line in enumerate(lines):
             grid.put_text(row + idx, col + INSET_X + SIGN_WIDTH, line, style=style_for("fg"), max_width=usable)
         return len(lines)
@@ -1039,10 +1020,12 @@ class Checks:
     def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
         usable = max(1, width - 2 * INSET_X)
         y = row + DETAIL_BLOCK_GAP
-        sign, role, words = STATUS_META[self.status]
-        grid.put_text(
-            y, col + INSET_X, truncate_visible(f"{sign} {words}", usable), style=style_for(role), max_width=usable
-        )
+        sign, role, words, _ = STATUS_META[self.status]
+        words_col = col + INSET_X + SIGN_WIDTH
+        words_max = usable - SIGN_WIDTH
+        grid.put_text(y, col + INSET_X, sign, style=status_sign_style(self.status), max_width=usable)
+        if words_max > 0:
+            grid.put_text(y, words_col, truncate_visible(words, words_max), style=style_for(role), max_width=words_max)
         y += 1
 
         if self._has_details():
