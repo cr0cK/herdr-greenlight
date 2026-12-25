@@ -1,6 +1,6 @@
 id = "cr0ck.greenlight"
 name = "Greenlight"
-version = "0.0.0"
+version = "0.1.0"
 description = "Your open pull requests and your coding agents' quotas in a herdr plugin, on the desktop and on the phone."
 min_herdr_version = "0.9.5"
 platforms = ["linux", "macos"]
