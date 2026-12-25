@@ -63,7 +63,6 @@ class ViewportRegion:
     content_height: int
     scroll: int
     max_scroll: int
-    anchor: ScrollAnchor = ScrollAnchor()
 
     def contains(self, row: int, col: int) -> bool:
         return self.row <= row < self.row + self.rows and self.col <= col < self.col + self.cols

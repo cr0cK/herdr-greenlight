@@ -376,7 +376,6 @@ def test_viewport_scroll_anchor_preserves_wrapped_child_and_clamps():
     assert "ANCHOR-HERE" in g_narrow2.plain_rows()[0]
 
     # Resize to width 100 where child 0 wraps to 1 row: anchor keeps ANCHOR-HERE on row 0.
-    state.on_resize()
     assert children[0].measure(100) == 1
     g_wide = Grid(100, 6)
     r_wide = Viewport(children=children, scroll=state).draw(g_wide, 0, 0, 6, 100)
@@ -389,7 +388,6 @@ def test_viewport_scroll_anchor_preserves_wrapped_child_and_clamps():
     Viewport(children=children, scroll=state).draw(g_bottom, 0, 0, 6, 100)
     assert state.offset == r_wide.max_scroll
 
-    state.on_resize()
     g_tall = Grid(100, 16)
     r_tall = Viewport(children=children, scroll=state).draw(g_tall, 0, 0, 16, 100)
     assert state.offset == r_tall.max_scroll
@@ -613,7 +611,6 @@ def test_scroll_then_resize_in_the_same_frame_keeps_the_scroll():
     children = [Message(f"row-{i:02d}") for i in range(20)]
     region = Viewport(children=children, scroll=state).draw(Grid(48, 6), 0, 0, 6, 48)
     state.step(1, region)
-    state.on_resize()
     grid = Grid(100, 6)
     Viewport(children=children, scroll=state).draw(grid, 0, 0, 6, 100)
     assert "row-01" in grid.plain_rows()[0]
@@ -626,15 +623,17 @@ def test_resize_keeps_the_place_inside_a_wrapped_text():
     state.scroll_to(9, region)
     before = Grid(48, 6)
     Viewport(children=children, scroll=state).draw(before, 0, 0, 6, 48)
-    state.on_resize()
     after = Grid(160, 6)
     Viewport(children=children, scroll=state).draw(after, 0, 0, 6, 160)
     assert before.plain_rows()[0].split()[0] in after.plain_rows()[0]
 
 
-def test_ideograph_after_the_emoji_blocks_is_not_an_emoji():
-    assert display_width("👩\u200d𠮷") == 4
-    assert display_width("𠮷\ufe0e") == 2
+def test_only_emoji_join_or_change_width_with_a_selector():
+    # Widths measured in herdr 0.9.5.
+    assert [display_width(f"👩\u200d{ch}") for ch in ("𠮷", "\u2f00", "a")] == [4, 4, 3]
+    assert [display_width(f"{ch}\ufe0e") for ch in ("𠮷", "\u2f00")] == [2, 2]
+    assert [display_width(f"{ch}\ufe0f") for ch in ("é", "→", "⊘", "☇")] == [1, 1, 1, 1]
+    assert [display_width(f"{ch}\ufe0f") for ch in ("☎", "↕", "©")] == [2, 2, 2]
 
 
 @pytest.fixture
@@ -713,3 +712,80 @@ def test_terminal_closed_during_a_draw_ends_without_a_crash(monkeypatch):
     finally:
         os.close(slave)
     assert (code, calls, stderr.getvalue()) == (0, ["on_stop"], "")
+
+
+def _first_row(state: ScrollState, children: list[Message], width: int, rows: int = 6) -> str:
+    grid = Grid(width, rows)
+    Viewport(children=children, scroll=state).draw(grid, 0, 0, rows, width)
+    return grid.plain_rows()[0].strip()
+
+
+def test_scroll_then_reflow_in_the_same_frame_keeps_the_scroll():
+    state = ScrollState()
+    intro = Message("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda")
+    children = [intro, *[Message(f"row-{i:02d}") for i in range(20)]]
+    region = Viewport(children=children, scroll=state).draw(Grid(100, 6), 0, 0, 6, 100)
+    state.scroll_to(8, region)
+    assert _first_row(state, children, 100) == "row-07"
+    state.step(1, region)
+    assert _first_row(state, children, 48) == "row-08"
+
+    # At the bottom, a Down that cannot move changes nothing when the text wraps otherwise.
+    region = Viewport(children=children, scroll=state).draw(Grid(100, 6), 0, 0, 6, 100)
+    state.to_end(region)
+    bottom = _first_row(state, children, 100)
+    assert state.step(1, region) is False
+    assert _first_row(state, children, 48) == bottom
+
+
+def test_resizing_back_and_forth_does_not_move_the_text():
+    state = ScrollState()
+    children = [Message(" ".join(f"w{i:03d}" for i in range(400)))]
+    region = Viewport(children=children, scroll=state).draw(Grid(52, 6), 0, 0, 6, 52)
+    state.scroll_to(8, region)
+    before = _first_row(state, children, 52)
+    for _ in range(8):
+        _first_row(state, children, 53)
+        assert _first_row(state, children, 52) == before
+
+
+def test_error_on_a_closed_terminal_still_returns(pty_terminal, monkeypatch):
+    _, _, term = pty_terminal
+
+    class DeadTerminal(io.StringIO):
+        def write(self, _text: str) -> int:
+            raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr("sys.stderr", DeadTerminal())
+
+    class Failing:
+        def __init__(self, stop: bool) -> None:
+            self.stop = stop
+
+        def on_start(self, ctx: LoopContext) -> None:
+            if self.stop:
+                signal.raise_signal(signal.SIGTERM)
+            raise RuntimeError("boom-start")
+
+        def on_stop(self) -> None:
+            pass
+
+    assert run_loop(Failing(stop=True), terminal=term) == 128 + signal.SIGTERM
+    assert run_loop(Failing(stop=False), terminal=Terminal(in_fd=term._in_fd, out_fd=term._out_fd)) == 1
+
+
+def test_stop_signal_wins_over_writing_the_error(pty_terminal, monkeypatch):
+    _, _, term = pty_terminal
+    stderr = io.StringIO()
+    monkeypatch.setattr("sys.stderr", stderr)
+
+    class Failing:
+        def on_start(self, ctx: LoopContext) -> None:
+            signal.raise_signal(signal.SIGTERM)
+            raise RuntimeError("boom-start")
+
+        def on_stop(self) -> None:
+            pass
+
+    assert run_loop(Failing(), terminal=term) == 128 + signal.SIGTERM
+    assert stderr.getvalue() == ""

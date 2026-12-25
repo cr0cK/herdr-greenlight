@@ -349,72 +349,62 @@ class Message:
 def _anchor_for_offset(heights: Sequence[int], offset: int) -> ScrollAnchor:
     y = 0
     for idx, h in enumerate(heights):
-        if h <= 0:
-            continue
         if offset < y + h:
             return ScrollAnchor(child=idx, row=offset - y, rows=h)
         y += h
-    if heights:
-        last = len(heights) - 1
-        return ScrollAnchor(child=last, row=max(0, heights[last] - 1), rows=max(1, heights[last]))
     return ScrollAnchor()
 
 
+def _offset_for_anchor(heights: Sequence[int], anchor: ScrollAnchor) -> int:
+    if anchor.child >= len(heights):
+        return sum(heights)
+    # A text that wraps otherwise keeps its place in proportion.
+    return sum(heights[: anchor.child]) + anchor.row * heights[anchor.child] // anchor.rows
+
+
 class ScrollState:
-    """Track scroll offset and content anchor for a scrollable column across resizes."""
+    """Scroll offset of a column, and the content it shows first, which a new layout keeps in view."""
 
     def __init__(self) -> None:
         self.offset: int = 0
         self.anchor: ScrollAnchor = ScrollAnchor()
-        self._use_anchor: bool = False
-        self._moved: bool = False
+        self._heights: tuple[int, ...] = ()
 
     def step(self, delta: int, region: ViewportRegion | None) -> bool:
-        if region is None:
-            return False
-        base = min(self.offset, region.max_scroll)
-        return self.scroll_to(base + delta, region)
+        return self.scroll_to(self.offset + delta, region)
 
     def page(self, direction: int, region: ViewportRegion | None) -> bool:
-        if region is None:
-            return False
-        return self.step(direction * max(1, region.rows), region)
+        return region is not None and self.step(direction * max(1, region.rows), region)
 
     def to_start(self) -> bool:
-        changed = self.offset != 0 or self._use_anchor
-        self.offset = 0
-        self.anchor = ScrollAnchor()
-        self._use_anchor = False
+        changed = self.offset != 0
+        self._place(0)
         return changed
 
     def to_end(self, region: ViewportRegion | None) -> bool:
-        if region is None:
-            return False
-        return self.scroll_to(region.max_scroll, region)
+        return region is not None and self.scroll_to(region.max_scroll, region)
 
     def scroll_to(self, target: int, region: ViewportRegion | None) -> bool:
         if region is None:
             return False
         clamped = max(0, min(target, region.max_scroll))
-        changed = clamped != self.offset or self._use_anchor
-        self.offset = clamped
-        self._use_anchor = False
-        self._moved = True
-        return changed
+        if clamped == self.offset:
+            return False
+        self._place(clamped)
+        return True
 
-    def on_resize(self) -> None:
-        """Restore the first visible child and row on the next layout pass."""
-        # A scroll not drawn yet is newer than the anchor of the last frame.
-        self._use_anchor = not self._moved
+    def lay_out(self, heights: Sequence[int], max_scroll: int) -> int:
+        """Return the offset for this layout. Only a scroll or a clamp moves the anchor, so resizes add up no error."""
+        if tuple(heights) != self._heights:
+            self._heights = tuple(heights)
+            self.offset = _offset_for_anchor(heights, self.anchor)
+        if self.offset > max_scroll:
+            self._place(max_scroll)
+        return self.offset
 
-    def sync(self, region: ViewportRegion | None) -> None:
-        """Reconcile stored scroll state with what the viewport clamped."""
-        if region is None:
-            return
-        self.offset = region.scroll
-        self.anchor = region.anchor
-        self._use_anchor = False
-        self._moved = False
+    def _place(self, offset: int) -> None:
+        self.offset = offset
+        self.anchor = _anchor_for_offset(self._heights, offset)
 
 
 @dataclass(frozen=True)
@@ -423,7 +413,6 @@ class Viewport:
 
     children: Sequence[Component] = ()
     offset: int = 0
-    anchor: ScrollAnchor | None = None
     scroll: ScrollState | None = None
     region_id: str = "main"
 
@@ -437,20 +426,10 @@ class Viewport:
         content_height = sum(heights)
         max_scroll = max(0, content_height - height)
 
-        active_anchor = self.scroll.anchor if (self.scroll is not None and self.scroll._use_anchor) else self.anchor
-        if active_anchor is not None and heights:
-            idx = max(0, min(active_anchor.child, len(heights) - 1))
-            child_start = sum(heights[:idx])
-            # A text that wraps otherwise keeps its place in proportion.
-            in_child = min(active_anchor.row * heights[idx] // active_anchor.rows, max(0, heights[idx] - 1))
-            requested = child_start + in_child
-        elif self.scroll is not None:
-            requested = self.scroll.offset
+        if self.scroll is not None:
+            scroll_pos = self.scroll.lay_out(heights, max_scroll)
         else:
-            requested = self.offset
-
-        scroll_pos = max(0, min(requested, max_scroll))
-        resolved_anchor = _anchor_for_offset(heights, scroll_pos)
+            scroll_pos = max(0, min(self.offset, max_scroll))
 
         if content_height > 0:
             virtual = Grid(width, content_height)
@@ -469,11 +448,8 @@ class Viewport:
             content_height=content_height,
             scroll=scroll_pos,
             max_scroll=max_scroll,
-            anchor=resolved_anchor,
         )
         grid.register_region(region)
-        if self.scroll is not None:
-            self.scroll.sync(region)
         return region
 
 

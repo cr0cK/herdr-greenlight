@@ -122,7 +122,7 @@
         summary: 'Scrollable page below the header',
         source: 'bin/greenlight/ui/components.py#Viewport',
         attrs: { offset: ['0', '9', '10'] },
-        note: 'Offset counts rows scrolled out of view; ScrollState tracks the first visible child and row (ScrollAnchor) across resizes and reconciles clamped offsets.',
+        note: 'Offset counts rows scrolled out of view; ScrollState keeps the first visible child and row (ScrollAnchor) in view when the layout changes.',
         html: '<div><slot></slot></div>',
         css: `:host { overflow: hidden; }
           :host([offset="9"]) div { margin-top: calc(-9 * var(--row)); }

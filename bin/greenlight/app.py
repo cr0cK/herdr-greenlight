@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from greenlight.events import Event, KeyEvent, MouseEvent, ResizeEvent, TargetEvent
+from greenlight.events import Event, KeyEvent, MouseEvent, TargetEvent
 from greenlight.loop import LoopContext, run_loop
 from greenlight.ui import Button, Columns, Component, Header, Message, Page, ScrollState, Viewport
 
@@ -42,10 +42,6 @@ class MonitorApp:
         return None
 
     def on_event(self, event: Event, ctx: LoopContext) -> None:
-        if isinstance(event, ResizeEvent):
-            self._list_scroll.on_resize()
-            self._detail_scroll.on_resize()
-            return
         if isinstance(event, KeyEvent):
             if event.key in ("q", "ctrl+c", "esc"):
                 ctx.quit(0)

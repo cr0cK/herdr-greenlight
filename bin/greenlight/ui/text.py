@@ -67,12 +67,25 @@ def _base_char_width(ch: str) -> int:
     return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
 
 
+# Unicode's Extended_Pictographic characters under U+10000, which Python does not give.
+_PICTOGRAPHIC_SPANS = (
+    "00A9 00AE 203C 2049 2122 2139 2194-2199 21A9-21AA 231A-231B 2328 23CF 23E9-23F3 23F8-23FA 24C2 "
+    "25AA-25AB 25B6 25C0 25FB-25FE 2600-2604 260E 2611 2614-2615 2618 261D 2620 2622-2623 2626 262A "
+    "262E-262F 2638-263A 2640 2642 2648-2653 265F-2660 2663 2665-2666 2668 267B 267E-267F 2692-2697 2699 "
+    "269B-269C 26A0-26A1 26A7 26AA-26AB 26B0-26B1 26BD-26BE 26C4-26C5 26C8 26CE-26CF 26D1 26D3-26D4 "
+    "26E9-26EA 26F0-26F5 26F7-26FA 26FD 2702 2705 2708-270D 270F 2712 2714 2716 271D 2721 2728 2733-2734 "
+    "2744 2747 274C 274E 2753-2755 2757 2763-2764 2795-2797 27A1 27B0 27BF 2934-2935 2B05-2B07 2B1B-2B1C "
+    "2B50 2B55 3030 303D 3297 3299 "
+)
+_PICTOGRAPHIC = frozenset(
+    cp for span in _PICTOGRAPHIC_SPANS.split() for cp in range(int(span[:4], 16), int(span[-4:], 16) + 1)
+)
+
+
 def _is_emoji_like(ch: str) -> bool:
     cp = ord(ch)
-    # The emoji blocks only: ideographs such as U+20BB7 come after them.
-    if 0x1F000 <= cp <= 0x1FAFF or cp in (0x2194, 0x2195):
-        return True
-    return unicodedata.category(ch) == "So" and cp >= 0x2000
+    # Ideographs such as U+20BB7 come after the emoji blocks.
+    return 0x1F000 <= cp <= 0x1FAFF or cp in _PICTOGRAPHIC
 
 
 def iter_graphemes(text: str) -> list[tuple[str, int]]:
@@ -108,7 +121,7 @@ def iter_graphemes(text: str) -> list[tuple[str, int]]:
                 continue
             if nxt == "\ufe0f":
                 i += 1
-                if width > 0 and (ord(ch) >= 0x00A9 or (i < n and clean[i] == "\u20e3")):
+                if width > 0 and (_is_emoji_like(ch) or (i < n and clean[i] == "\u20e3")):
                     width = 2
                     emoji_cluster = True
                 continue

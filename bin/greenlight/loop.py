@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import sys
 import threading
@@ -231,11 +232,13 @@ def run_loop(
     except TerminalClosed:
         return 0 if term.stop_signal is None else 128 + term.stop_signal
     except Exception:
-        # Terminal and app cleanup have already run before printing the error.
-        traceback.print_exc(file=sys.stderr)
-        sys.stderr.flush()
+        # A stop signal wins: writing the error could block on a terminal nobody reads.
         if term.stop_signal is not None:
             return 128 + term.stop_signal
+        # Terminal and app cleanup have already run before printing the error.
+        with contextlib.suppress(OSError):
+            traceback.print_exc(file=sys.stderr)
+            sys.stderr.flush()
         if wait_for_key is not None:
             wait_for_key()
         return 1
