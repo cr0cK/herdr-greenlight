@@ -413,7 +413,63 @@ def test_markdown_comment_opened_inside_a_paragraph_never_hides_the_next_one() -
         "Type <!-- to open.\nStill shown.\nVisible  after."
     )
     assert text("- Last\n\n    echo '<!--'\n\nNext\n\n<!-- hidden -->") == "Last\necho '<!--'\nNext"
-    # A comment that starts its block holds blank lines, in a list item and in a quote too.
-    for opening in ("", "- ", "1. ", "> ", "  "):
-        assert "hidden" not in text(f"Before\n\n{opening}<!-- hidden\n\nhidden too\n\n-->\n\nAfter")
-        assert "After" in text(f"Before\n\n{opening}<!-- hidden\n\nhidden too\n\n-->\n\nAfter")
+    # A comment that starts its block holds blank lines, up to the end of its list item.
+    for opening in ("", "- ", "1. ", "  ", "Same paragraph\n"):
+        shown = text(f"Before\n\n{opening}<!-- hidden\n\n   hidden too\n\n   -->\n\nAfter")
+        assert "hidden" not in shown and "After" in shown, opening
+    assert text("- <!-- hidden\n\n  hidden too\n\nAfter") == "\nAfter"
+    assert text("<!-- hidden --> shown\n\n<!-- a\nb --> # Shown") == "shown\nShown"
+
+
+def test_markdown_comment_ends_where_its_paragraph_does() -> None:
+    heading = parse_markdown("Type <!-- to open.\n## Important\n- ship\n<!-- hidden -->\nAfter")
+    assert [type(b) for b in heading] == [ParagraphBlock, HeadingBlock, ListItemBlock, ParagraphBlock]
+    assert ["".join(s.text for s in b.spans) for b in heading] == ["Type <!-- to open.", "Important", "ship", "After"]
+    assert parse_markdown("First\n===\n    <!--literal-->\nVisible")[1:] == (
+        CodeBlock(lines=("<!--literal-->",)),
+        ParagraphBlock(spans=(markdown_mod.InlineSpan(text="Visible"),)),
+    )
+    # Nothing inside a comment closes what is open outside it.
+    assert "".join(s.text for s in parse_markdown("**a <!-- x** ] --> b** [c <!-- ] --> d](http://x)")[0].spans) == (
+        "a  b c  d"
+    )
+    table = parse_markdown("| a <!-- hidden --> | b |\n|---|---|\n| 1 | 2 <!-- hidden --> |")
+    assert table == (TableBlock(lines=("| a  | b |", "|---|---|", "| 1 | 2  |")),)
+
+
+def test_markdown_code_fence_on_the_line_of_a_list_marker() -> None:
+    blocks = parse_markdown("- ```html\n  <div><!-- kept --></div>\n  ```\n\n## Next\n\n[link](https://example.com)")
+    assert [type(b) for b in blocks] == [ListItemBlock, CodeBlock, HeadingBlock, ParagraphBlock]
+    assert blocks[1] == CodeBlock(lines=("<div><!-- kept --></div>",), depth=1)
+    assert blocks[3].spans[0].url == "https://example.com"
+    # A fence nothing closes ends with its list item.
+    assert parse_markdown("- ```\n  code\nAfter")[1:] == (
+        CodeBlock(lines=("code",), depth=1),
+        ParagraphBlock(spans=(markdown_mod.InlineSpan(text="After"),)),
+    )
+
+
+def test_markdown_closing_tag_after_letters_that_grow_in_lower_case() -> None:
+    spans = parse_markdown("İ" * 8 + ' <a href="https://example.com">go</a> NEXT more text')[0].spans
+    assert [(s.text, s.url) for s in spans] == [
+        ("İ" * 8 + " ", ""),
+        ("go", "https://example.com"),
+        (" NEXT more text", ""),
+    ]
+
+
+def test_markdown_a_link_inside_a_link_keeps_the_outer_one() -> None:
+    from greenlight.ui import Viewport
+
+    url = "https://example.com/" + "a" * 16_000
+    blocks = parse_markdown("[" + "x <http://a.example> " * 180 + f"]({url})")
+    assert {s.url for s in blocks[0].spans} == {url}
+    grid = Grid(120, 40)
+    Viewport(children=[Description(blocks)], offset=0).draw(grid, 0, 0, 36, 120)
+    assert len(grid.render_diff(None)) < 600_000
+
+
+def test_markdown_unclosed_angle_link_keeps_the_link_after_it() -> None:
+    spans = parse_markdown("[a](<bad[b](<https://example.com>)")[0].spans
+    assert "".join(s.text for s in spans) == "[a](<badb"
+    assert spans[-1].url == "https://example.com"

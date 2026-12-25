@@ -678,6 +678,8 @@ def parse_graphql_response(
                     contexts = raw_ctx if isinstance(raw_ctx, dict) else None
         checks = summarize_checks(contexts, has_error=has_check_err)
 
+        # An impossible date counts as none: `snapshot_from_dict` would refuse the whole kept list for it.
+        updated_at = _clean_utf8_str(node.get("updatedAt"))
         prs.append(
             PullRequest(
                 owner=_clean_utf8_str(owner),
@@ -686,7 +688,7 @@ def parse_graphql_response(
                 title=_clean_utf8_str(node.get("title")),
                 url=_clean_utf8_str(node.get("url")),
                 is_draft=bool(node.get("isDraft")),
-                updated_at=_clean_utf8_str(node.get("updatedAt")),
+                updated_at=updated_at if parse_iso_timestamp(updated_at) is not None else "",
                 author=_clean_utf8_str(pr_author or "ghost"),
                 head_ref=_clean_utf8_str(node.get("headRefName")),
                 base_ref=_clean_utf8_str(node.get("baseRefName")),

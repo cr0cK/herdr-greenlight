@@ -65,6 +65,7 @@ def _pr_node(
     number: int,
     *,
     title: str = "Title",
+    body: str = "Body",
     updated_at: str = "2026-12-24T11:58:00Z",
     contexts: dict | None = None,
     labels: list[dict] | None = None,
@@ -78,7 +79,7 @@ def _pr_node(
         "url": f"https://github.com/{owner}/{repo}/pull/{number}",
         "isDraft": False,
         "updatedAt": updated_at,
-        "body": "Body",
+        "body": body,
         "headRefName": "feat/x",
         "baseRefName": "main",
         "additions": 5,
@@ -434,14 +435,21 @@ def test_snapshot_from_dict_rejects_unencodable_strings_and_unsupported_timestam
             "viewer": {"login": "avery"},
             "search": {
                 "issueCount": 1,
-                "nodes": [_pr_node("avery", "reed", 9, title="bad \ud800 title", updated_at="0001-01-01T00:00:00Z")],
+                "nodes": [
+                    _pr_node(
+                        "avery", "reed", 9, title="bad \ud800 title", body="\ud800", updated_at="0001-01-01T00:00:00Z"
+                    )
+                ],
             },
         }
     }
     snap = parse_graphql_response(json.dumps(gql), author="@me", exclude=(), fetched_at=1_700_000_000.0)
     assert snap is not None
+    snap.prs[0].body.encode("utf-8")
     snap.prs[0].title.encode("utf-8")
     assert format_activity_age(snap.prs[0].updated_at, 1_700_000_000.0) == ""
+    # What a refresh shows can always be read back at the next opening.
+    assert snapshot_from_dict(json.loads(json.dumps(snapshot_to_dict(snap)))) == snap
 
 
 def test_failure_past_first_100_checks():

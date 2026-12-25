@@ -100,6 +100,7 @@ _SUMMARY_RE = re.compile(r"^\s*(?:<details[^>]*>\s*)?<summary(?:\s[^>]*)?>([\s\S
 
 _ESCAPABLE = frozenset(r"\`*_{}[]()#+-.!~|<>")
 _INLINE_SPECIAL_RE = re.compile(r"[\\`\[<*_&]|https?://", re.IGNORECASE)
+_A_CLOSE_RE = re.compile(r"</a>", re.IGNORECASE)
 _NON_WS_RE = re.compile(r"\S+")
 _AUTOLINK_RE = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]*://[^>\s<]+)>")
 _BARE_URL_RE = re.compile(r"https?://[^\s<]+", re.IGNORECASE)
@@ -117,7 +118,6 @@ _EMPHASIS: tuple[tuple[str, SpanRole], ...] = (
 
 @dataclass(frozen=True)
 class _ListFrame:
-    marker_indent: int
     content_indent: int
 
 
@@ -311,186 +311,37 @@ def _is_fence_close(line: str, fence_char: str, fence_len: int) -> bool:
     return stripped[count:].strip(" \t") == ""
 
 
-def _skip_blanks(source: str, start: int, end: int) -> int:
-    while start < end and source[start] in " \t":
-        start += 1
-    return start
+def _opens_comment(rel_line: str) -> bool:
+    """Return True if `rel_line` starts with a comment that is a block of its own."""
+    return rel_line.lstrip(" ").startswith("<!--") and _expand_leading_indent(rel_line)[0] <= 3
 
 
-def _strip_html_comments(source: str) -> str:
-    """Strip HTML comments while protecting fenced code, indented code, and inline code spans."""
-    if "<!--" not in source:
-        return source
+def _skip_comment_block(lines: list[str], idx: int, base_indent: int) -> int:
+    """Return the index of the line to read after the comment `lines[idx]` starts with.
 
-    n = len(source)
-    bt_run_len, bt_by_len = _scan_backtick_runs(source) if "`" in source else ({}, {})
+    Text that follows the comment on its last line is left there, to be read as a line.
+    The comment can hold blank lines, and ends with the list item it is in when nothing closes it.
+    """
+    close = lines[idx].find("-->", lines[idx].index("<!--") + 2)
+    while close == -1:
+        idx += 1
+        if idx >= len(lines) or (lines[idx].strip() and _expand_leading_indent(lines[idx])[0] < base_indent):
+            return idx
+        close = lines[idx].find("-->")
+    after = lines[idx][close + 3 :].strip()
+    if not after:
+        return idx + 1
+    lines[idx] = " " * base_indent + after
+    return idx
 
-    # Precompute start indices of blank lines so inline code spans never cross blank lines.
-    blank_starts: list[int] = []
-    pos = 0
-    while pos < n:
-        nl = source.find("\n", pos)
-        line_end = n if nl == -1 else nl
-        if not source[pos:line_end].strip():
-            blank_starts.append(pos)
-        if nl == -1:
-            break
-        pos = nl + 1
 
+def _drop_closed_comments(line: str) -> str:
     out: list[str] = []
-    i = 0
-    seg_start = 0
-    at_line_start = True
-    in_paragraph = False
-    in_indented_code: int | None = None
-    list_stack: list[_ListFrame] = []
-    fence: tuple[str, int, int] | None = None
-    # Where a comment may open a block, which then ends at `-->` whatever blank lines it holds.
-    block_start = -1
-    close = -1
-
-    while i < n:
-        if fence is not None:
-            nl = source.find("\n", i)
-            line_end = n if nl == -1 else nl
-            rel_line = _strip_indent_columns(source[i:line_end], fence[2])
-            if _is_fence_close(rel_line, fence[0], fence[1]):
-                fence = None
-                in_paragraph = False
-            i = n if nl == -1 else nl + 1
-            at_line_start = True
-            continue
-
-        if at_line_start:
-            nl = source.find("\n", i)
-            line_end = n if nl == -1 else nl
-            next_line_i = n if nl == -1 else nl + 1
-            line = source[i:line_end]
-            if not line.strip():
-                in_paragraph = False
-                i = next_line_i
-                at_line_start = True
-                continue
-
-            indent, first_non_ws = _expand_leading_indent(line)
-            if in_indented_code is not None:
-                if indent >= in_indented_code:
-                    i = next_line_i
-                    at_line_start = True
-                    continue
-                in_indented_code = None
-
-            while list_stack and indent < list_stack[-1].content_indent:
-                list_stack.pop()
-            base_indent = list_stack[-1].content_indent if list_stack else 0
-            rel_indent = indent - base_indent
-
-            if rel_indent >= 4 and not in_paragraph:
-                in_indented_code = base_indent + 4
-                i = next_line_i
-                at_line_start = True
-                continue
-
-            rel_line = _strip_indent_columns(line, base_indent)
-            opened = _parse_fence_open(rel_line)
-            if opened is not None:
-                fence = (opened[0], opened[1], base_indent)
-                in_paragraph = False
-                i = next_line_i
-                at_line_start = True
-                continue
-
-            lm = _match_list_marker(rel_line)
-            if lm is not None:
-                marker_off, content_off, raw_marker, item_text = lm
-                list_stack.append(
-                    _ListFrame(
-                        marker_indent=base_indent + marker_off,
-                        content_indent=base_indent + content_off,
-                    )
-                )
-                in_paragraph = bool(item_text.strip())
-                i += first_non_ws
-                block_start = _skip_blanks(source, i + len(raw_marker), line_end)
-                at_line_start = False
-                continue
-
-            if (
-                _match_atx_heading(rel_line) is not None
-                or _RULE_RE.match(rel_line)
-                or _QUOTE_RE.match(rel_line)
-                or _HTML_HEADING_RE.match(rel_line)
-                or _BLOCK_WRAPPER_RE.match(rel_line)
-                or rel_line.lstrip().startswith("<!--")
-            ):
-                in_paragraph = False
-            else:
-                in_paragraph = True
-
-            i += first_non_ws
-            if rel_indent < 4:
-                block_start = _skip_blanks(source, i + 1, line_end) if source[i] == ">" else i
-            at_line_start = False
-            if i >= line_end:
-                i = next_line_i
-                at_line_start = True
-            continue
-
-        ch = source[i]
-        if ch == "\n":
-            i += 1
-            at_line_start = True
-            continue
-
-        if ch == "\\" and i + 1 < n and source[i + 1] != "\n":
-            i += 2
-            at_line_start = False
-            continue
-
-        if ch == "`" and i in bt_run_len:
-            length = bt_run_len[i]
-            runs = bt_by_len[length]
-            nxt_idx = bisect.bisect_right(runs, i)
-            next_blank_idx = bisect.bisect_right(blank_starts, i)
-            limit = blank_starts[next_blank_idx] if next_blank_idx < len(blank_starts) else n
-            if nxt_idx < len(runs) and runs[nxt_idx] + length <= limit:
-                close_end = runs[nxt_idx] + length
-                at_line_start = False
-                i = close_end
-            else:
-                i += length
-                at_line_start = False
-            continue
-
-        if ch == "<" and source.startswith("<!--", i):
-            if close < i + 4:
-                close = source.find("-->", i + 4)
-                if close == -1:
-                    close = n
-            if i != block_start:
-                # Inside a paragraph, a comment ends with it or is only text.
-                next_blank_idx = bisect.bisect_right(blank_starts, i)
-                limit = blank_starts[next_blank_idx] if next_blank_idx < len(blank_starts) else n
-                if close >= limit:
-                    i += 4
-                    at_line_start = False
-                    continue
-            if i > seg_start:
-                out.append(source[seg_start:i])
-            if close >= n:
-                return "".join(out)
-            if "\n" in source[i + 4 : close]:
-                in_paragraph = False
-            i = close + 3
-            seg_start = i
-            continue
-
-        i += 1
-        at_line_start = False
-
-    if seg_start < n:
-        out.append(source[seg_start:n])
-    return "".join(out)
+    pos = 0
+    while (start := line.find("<!--", pos)) != -1 and (close := line.find("-->", start + 2)) != -1:
+        out.append(line[pos:start])
+        pos = close + 3
+    return "".join(out) + line[pos:]
 
 
 class _InlineParser:
@@ -502,6 +353,7 @@ class _InlineParser:
         self.bt_run_len, self.bt_by_len = _scan_backtick_runs(source) if "`" in source else ({}, {})
         self.gt_positions = _find_all_char(source, ">") if ">" in source else []
         self.last_gt = self.gt_positions[-1] if self.gt_positions else -1
+        self.comment_closes = [m.start() for m in re.finditer("-->", source)] if "<!--" in source else []
         self.last_rparen = source.rfind(")")
         self.squote_positions = _find_all_char(source, "'") if "'" in source else []
         self.dquote_positions = _find_all_char(source, '"') if '"' in source else []
@@ -525,6 +377,15 @@ class _InlineParser:
             if "<" in source and self.gt_positions:
                 self._lt_or_nl_positions = [idx for idx, ch in enumerate(source) if ch in ("<", "\n")]
 
+    def _comment_end(self, start: int, end: int) -> int | None:
+        """Return the index past the comment opened at `start`, or None when it is only text."""
+        if not self.comment_closes or not self.source.startswith("<!--", start):
+            return None
+        pos = bisect.bisect_left(self.comment_closes, start + 2)
+        if pos == len(self.comment_closes) or self.comment_closes[pos] + 3 > end:
+            return None
+        return self.comment_closes[pos] + 3
+
     def _index_emphasis_closers(self) -> dict[str, list[int]]:
         src = self.source
         n = self.n
@@ -546,6 +407,10 @@ class _InlineParser:
                 i += length
                 continue
             if ch == "<" and i < self.last_gt:
+                comment_end = self._comment_end(i, n)
+                if comment_end is not None:
+                    i = comment_end
+                    continue
                 auto_m = _AUTOLINK_RE.match(src, i)
                 if auto_m:
                     i = auto_m.end()
@@ -591,6 +456,11 @@ class _InlineParser:
                     continue
                 i += length
                 continue
+            if ch == "<":
+                comment_end = self._comment_end(i, n)
+                if comment_end is not None:
+                    i = comment_end
+                    continue
             if ch == "[":
                 stack.append(i)
             elif ch == "]" and stack:
@@ -630,16 +500,8 @@ class _InlineParser:
         return data
 
     def _index_closing_a(self) -> list[int]:
-        lower = self.source.lower()
-        positions: list[int] = []
-        pos = 0
-        while True:
-            found = lower.find("</a>", pos)
-            if found == -1:
-                break
-            positions.append(found)
-            pos = found + 4
-        return positions
+        # On the source itself: lowercasing can change its length.
+        return [m.start() for m in _A_CLOSE_RE.finditer(self.source)]
 
     def _read_link_destination(self, open_paren: int, end: int) -> tuple[str, int] | None:
         """Read `(url ["title"])` starting at the `(` index `open_paren` in O(log n) amortized time."""
@@ -860,11 +722,19 @@ class _InlineParser:
                         continue
 
             if ch == "<" and idx < self.last_gt:
+                comment_end = self._comment_end(idx, end)
+                if comment_end is not None:
+                    idx = comment_end
+                    continue
+
                 auto_m = _AUTOLINK_RE.match(src, idx, end)
                 if auto_m:
                     raw_url = auto_m.group(1)
                     safe_url = _safe_http_url(raw_url)
-                    if safe_url:
+                    if active_url:
+                        # A link never holds another one: its text stays part of the outer link.
+                        buf.append(raw_url)
+                    elif safe_url:
                         _push(raw_url, "link", safe_url)
                     else:
                         buf.append(raw_url)
@@ -1017,7 +887,7 @@ def _is_table_separator(line: str) -> bool:
 
 def _starts_block_in_item(rel_line: str, lines: list[str], line_idx: int, content_indent: int) -> bool:
     """Return True if `rel_line` starts a child block rather than continuing a list item's text."""
-    if _parse_fence_open(rel_line) is not None:
+    if _parse_fence_open(rel_line) is not None or _opens_comment(rel_line):
         return True
     if _match_list_marker(rel_line) is not None:
         return True
@@ -1043,8 +913,7 @@ def _starts_block_in_item(rel_line: str, lines: list[str], line_idx: int, conten
 def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTERS) -> tuple[MarkdownBlock, ...]:
     """Parse a GitHub PR description into semantic MarkdownBlock objects (MON §6)."""
     raw = (body or "").replace("\r\n", "\n").replace("\r", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
-    raw = _strip_control_chars(raw)
-    source = _strip_html_comments(raw)
+    source = _strip_control_chars(raw)
     truncated = len(source) > max_characters
     if truncated:
         source = source[:max_characters]
@@ -1113,6 +982,8 @@ def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTER
             code_lines = []
             idx += 1
             while idx < total_lines:
+                if lines[idx].strip() and _expand_leading_indent(lines[idx])[0] < base_indent:
+                    break  # The list item ends, and its open fence with it.
                 close_candidate = _strip_indent_columns(lines[idx], base_indent)
                 if _is_fence_close(close_candidate, fence_char, fence_len):
                     idx += 1
@@ -1120,6 +991,11 @@ def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTER
                 code_lines.append(_strip_indent_columns(lines[idx], strip_indent).replace("\t", "    "))
                 idx += 1
             blocks.append(CodeBlock(lines=tuple(code_lines), depth=block_depth))
+            continue
+
+        if _opens_comment(rel_line):
+            _flush_paragraph()
+            idx = _skip_comment_block(lines, idx, base_indent)
             continue
 
         if paragraph and rel_indent <= 3 and _SETEXT_RE.match(rel_trimmed):
@@ -1198,7 +1074,7 @@ def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTER
             and _is_table_separator(_strip_indent_columns(lines[idx + 1], base_indent))
         ):
             _flush_paragraph()
-            table_lines = [rel_line, _strip_indent_columns(lines[idx + 1], base_indent)]
+            table_lines = [_drop_closed_comments(rel_line), _strip_indent_columns(lines[idx + 1], base_indent)]
             idx += 2
             while idx < total_lines and lines[idx].strip():
                 t_indent, _ = _expand_leading_indent(lines[idx])
@@ -1207,7 +1083,7 @@ def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTER
                 t_rel = _strip_indent_columns(lines[idx], base_indent)
                 if "|" not in t_rel:
                     break
-                table_lines.append(t_rel)
+                table_lines.append(_drop_closed_comments(t_rel))
                 idx += 1
             blocks.append(TableBlock(lines=tuple(table_lines), depth=block_depth))
             continue
@@ -1215,11 +1091,10 @@ def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTER
         lm = _match_list_marker(rel_line)
         if lm is not None:
             _flush_paragraph()
-            marker_off, content_off, raw_marker, first_text = lm
+            _, content_off, raw_marker, first_text = lm
             item_content_indent = base_indent + content_off
             list_stack.append(
                 _ListFrame(
-                    marker_indent=base_indent + marker_off,
                     content_indent=item_content_indent,
                 )
             )
@@ -1238,6 +1113,14 @@ def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTER
                 number = int(raw_marker[:-1])
             else:
                 kind = "unordered"
+
+            if not task_m and (
+                _parse_fence_open(first_text) is not None or (_opens_comment(first_text) and "-->" not in first_text)
+            ):
+                # The marker's own line opens a block that only the next lines close: read it as the item's child.
+                blocks.append(ListItemBlock(depth=item_depth, kind=kind, spans=(), number=number, checked=checked))
+                lines[idx] = " " * item_content_indent + first_text
+                continue
 
             text_parts = [first_text] if first_text else []
             while idx + 1 < total_lines:

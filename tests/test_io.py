@@ -496,49 +496,56 @@ def test_store_malformed_cache_file_returns_none(tmp_path: Path):
     assert load_pr_snapshot(state_dir, author="@me", exclude=(), active_login="avery") is None
 
 
-def test_snapshot_writer_close_timeout_cleans_up_temp_file_after_creation(tmp_path: Path, monkeypatch):
-    # A write stalled in fsync() after creating its temp file must never leave a .tmp file after close() times out.
+def test_snapshot_writer_close_never_waits_for_a_stuck_disk(tmp_path: Path, monkeypatch):
+    # With the disk stuck in fsync(), closing makes no disk call of its own, which could be stuck as well.
     import greenlight.store as store_mod
 
     state_dir = tmp_path / "state"
     snap_old = sample_snapshot(fetched_ago_s=300)
-    snap_new = sample_snapshot(fetched_ago_s=10)
     assert save_pr_snapshot(state_dir, snap_old) is True
 
     in_fsync = threading.Event()
     release_fsync = threading.Event()
-    real_fsync = os.fsync
+    unlinked_by: list[threading.Thread] = []
+    real_unlink = Path.unlink
 
-    def _blocking_fsync(fd: int) -> None:
+    def _stuck_fsync(fd: int) -> None:
         in_fsync.set()
-        release_fsync.wait(timeout=5.0)
-        real_fsync(fd)
+        release_fsync.wait(timeout=10.0)
 
-    monkeypatch.setattr(store_mod.os, "fsync", _blocking_fsync)
+    def _recorded_unlink(self: Path, missing_ok: bool = False) -> None:
+        unlinked_by.append(threading.current_thread())
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(store_mod.os, "fsync", _stuck_fsync)
+    monkeypatch.setattr(Path, "unlink", _recorded_unlink)
     writer = SnapshotWriter(state_dir, close_timeout_s=0.05)
     try:
-        writer.schedule(snap_new)
-        assert in_fsync.wait(timeout=2.0)
-        # Confirm the private temp file exists while the write is stalled in fsync().
-        assert len(list(state_dir.glob(".prs.json.*.tmp"))) == 1
-
-        t0 = time.monotonic()
+        writer.schedule(sample_snapshot(fetched_ago_s=10))
+        assert in_fsync.wait(timeout=5.0)
         writer.close()
-        elapsed = time.monotonic() - t0
-        assert elapsed < 0.5, f"close() exceeded its timeout ({elapsed:.3f}s)"
-        # Even before the stalled thread wakes up (simulating interpreter exit), no temp file remains.
-        assert list(state_dir.glob(".prs.json.*.tmp")) == []
+        assert not release_fsync.is_set() and writer._thread is not None and writer._thread.is_alive()
+        assert threading.current_thread() not in unlinked_by
         loaded = load_pr_snapshot(state_dir, author="@me", exclude=(), active_login="avery")
         assert loaded is not None and loaded.fetched_at == snap_old.fetched_at
     finally:
         release_fsync.set()
+        if writer._thread is not None:
+            writer._thread.join(timeout=5.0)
 
-    if writer._thread is not None:
-        writer._thread.join(timeout=2.0)
-    # Once the stalled thread wakes and unwinds, the aborted write still leaves no temp file and preserves snap_old.
-    assert list(state_dir.glob(".prs.json.*.tmp")) == []
-    loaded_after = load_pr_snapshot(state_dir, author="@me", exclude=(), active_login="avery")
-    assert loaded_after is not None and loaded_after.fetched_at == snap_old.fetched_at
+
+def test_store_write_removes_temporary_files_of_a_process_that_ended(tmp_path: Path):
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    stale, recent, other = (state_dir / n for n in (".prs.json.aa.tmp", ".prs.json.bb.tmp", ".notes.json.cc.tmp"))
+    for path in (stale, recent, other):
+        path.write_text("{", encoding="utf-8")
+    for path in (stale, other):
+        os.utime(path, (time.time() - 3600, time.time() - 3600))
+
+    assert save_pr_snapshot(state_dir, sample_snapshot(fetched_ago_s=10)) is True
+    # The recent one can belong to a second screen that is writing now.
+    assert sorted(p.name for p in state_dir.iterdir()) == [".notes.json.cc.tmp", ".prs.json.bb.tmp", "prs.json"]
 
 
 def test_snapshot_writer_async_coalescing_last_write_wins_and_close(tmp_path: Path):
