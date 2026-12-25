@@ -58,13 +58,15 @@ def _pid_is_live(pid: int) -> bool:
     except ProcessLookupError:
         return False
     stat_file = Path(f"/proc/{pid}/stat")
-    if stat_file.is_file():
-        text = stat_file.read_text(encoding="utf-8", errors="ignore")
-        # Format: "<pid> (<comm>) <state> ..."; Z means dead zombie waiting for PID 1 reap.
-        rparen = text.rfind(")")
-        if rparen >= 0 and text[rparen + 2 : rparen + 3] == "Z":
-            return False
-    return True
+    try:
+        # macOS has no /proc.
+        text = stat_file.read_text(encoding="utf-8", errors="ignore") if stat_file.is_file() else ""
+    except (FileNotFoundError, ProcessLookupError):
+        # The process was reaped since the check above.
+        return False
+    # Format: "<pid> (<comm>) <state> ..."; Z means dead zombie waiting for PID 1 reap.
+    rparen = text.rfind(")")
+    return not (rparen >= 0 and text[rparen + 2 : rparen + 3] == "Z")
 
 
 def test_gh_timeout_kills_process_group(tmp_path: Path):
