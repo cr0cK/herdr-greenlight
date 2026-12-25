@@ -149,7 +149,9 @@ class QuotaMonitor:
             self._opening = None
             if event.error:
                 return
-            agents, saved, dirty = event.value
+            agents, loaded, dirty = event.value
+            # The clock can move back after the file was read.
+            saved = {agent: reading for agent, reading in loaded.items() if reading.tried <= now}
             previous = set(self.agents or ())
             self._retain(set(agents), ctx)
             self.agents = agents
@@ -161,7 +163,7 @@ class QuotaMonitor:
                     self._start(agent, ctx)
                 elif agent not in previous:
                     reading = saved.get(agent)
-                    if not reading or not 0 <= now - reading.tried <= OPEN_AGE:
+                    if not reading or now - reading.tried > OPEN_AGE:
                         self._start(agent, ctx)
                     else:
                         self._schedule(agent, ctx, INTERVAL - (now - reading.tried))

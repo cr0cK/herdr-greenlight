@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import string
 import tempfile
 import time
 from collections.abc import Mapping
@@ -42,6 +43,8 @@ ARGS = {
     "codex": ("app-server",),
     "agy": ("-p", "/usage", "--output-format", "json"),
 }
+
+WORD = (string.ascii_letters + string.digits + "_").encode()
 
 
 def _find(command: str, env: Mapping[str, str]) -> str | None:
@@ -151,12 +154,15 @@ def read_agent(
                     return True
         if kind == "agy":
             if stderr:
-                errors.extend(chunk)
-                if any(agy_auth(line) for line in errors.decode("utf-8", "replace").splitlines()):
-                    reply = signed_out(command)
-                # Keep enough of the last line for a phrase split between reads, never from inside a word.
-                if len(errors) > 128:
-                    errors[:] = re.sub(rb"^\w+", b"", errors[-128:])
+                *lines, tail = (bytes(errors) + chunk).split(b"\n")
+                # The last word of an unfinished line can still grow into another one.
+                for line in (*lines, tail.rstrip(WORD)):
+                    if agy_auth(line.decode("utf-8", "replace")):
+                        reply = signed_out(command)
+                # Enough for a phrase split between reads. A word cut there still counts as its end, not as a whole.
+                if len(tail) > 128:
+                    tail = (b"_" if re.match(rb"[\w\x80-\xff]", tail[-129:]) else b" ") + tail[-128:]
+                errors[:] = tail
             else:
                 pending.extend(chunk)
                 if chunk.rstrip().endswith(b"}"):
@@ -177,7 +183,7 @@ def read_agent(
                 search.insert(0, _guard(stack, state))
             run = tracker.run(
                 [path, *ARGS[kind]],
-                cwd=home or None,
+                cwd=home or "/",
                 env={**env, "PATH": os.pathsep.join(search)},
                 timeout=timeout if timeout is not None else (15 if kind == "codex" else 30),
                 request=_requests() if kind == "codex" else None,
@@ -185,6 +191,8 @@ def read_agent(
             )
     except (OSError, ValueError) as exc:
         return Answer("failed", f"could not start: {first_line(str(exc))}")
+    if not reply and agy_auth(errors.decode("utf-8", "replace")):
+        reply = signed_out(command)
     if reply:
         return reply
     if run.timed_out:

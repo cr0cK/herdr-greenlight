@@ -148,6 +148,7 @@ class MonitorApp:
 
         self._list_scroll = ScrollState()
         self._detail_scroll = ScrollState()
+        self._home_offset = 0
         self._detail_scroll_pr_id: str | None = None
         self._last_layout: LayoutMode = "narrow"
         self._last_non_small: Literal["narrow", "wide"] | None = None
@@ -542,6 +543,7 @@ class MonitorApp:
                 self._sync_detail_scroll_owner(shown)
             else:
                 self._narrow_page = "home"
+                self._home_offset = self._list_scroll.offset
                 self._detail_pr = None
                 self._detail_gone = False
         elif prev_non_small == "narrow" and new_layout == "wide":
@@ -550,6 +552,9 @@ class MonitorApp:
                     # The quota row being read goes on in the right column, whatever was read there before.
                     self._list_scroll, self._detail_scroll = self._detail_scroll, self._list_scroll
                 self._list_scroll.to_start()
+            elif self._narrow_page == "home" and self._home_offset and not self._list_scroll.offset:
+                # Scrolled back up to the first quota, which has no row above it to anchor on.
+                self._detail_scroll.to_start()
             if self._narrow_page == "detail" and self._detail_pr is not None:
                 self._wide_focus = "detail"
                 self._sync_detail_scroll_owner(self._detail_pr)

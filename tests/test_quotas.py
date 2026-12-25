@@ -410,7 +410,7 @@ def test_hostile_agent_data_is_bounded_and_safe(isolated_env):
 def test_claude_text_between_share_and_reset():
     zones = {"UTC": ZoneInfo("UTC")}
     now = epoch("2026-12-25T10:00")
-    for between in (" · ", " ", " · day 4 of 7, ", " (day 4 of 7) · "):
+    for between in (" · ", " ", " · day 4 of 7, ", " · 2 resets left · "):
         answer = parse_claude({"result": PREFIX + f"Current session: 42% used{between}resets 3pm (UTC)"}, 0, now, zones)
         assert answer.windows == (Window("session", 42, SESSION, epoch("2026-12-25T15:00")),)
 
@@ -452,13 +452,15 @@ def test_very_short_window_reads_one_minute():
 
 
 def test_no_home_never_searches_the_root_directory(isolated_env):
-    path = _write_exe(Path(isolated_env["PATH"]) / "claude", 'print(\'{"result":"signed out"}\')')
+    body = "import json,os; print(json.dumps({'is_error': True, 'result': os.getcwd()}))"
+    path = _write_exe(Path(isolated_env["PATH"]) / "claude", body)
     for home in ({}, {"HOME": ""}):
         env = {"PATH": isolated_env["PATH"], **home}
         added = Agent("claude", "~/bin/sh")
         assert discover(Config(agents=(added,)), env)[added] is None
         answer = read_agent(Agent("claude", "claude"), str(path), ProcessTracker(kill_grace_s=0.1), env, None)
-        assert answer.status == "unavailable"
+        # Never the directory Greenlight was opened in, which can hold a project's settings.
+        assert answer == Answer("failed", "/")
 
 
 @pytest.mark.parametrize(("kind", "seconds"), [("claude", 30), ("codex", 15), ("agy", 30)])
@@ -476,21 +478,27 @@ def test_time_given_to_each_agent(isolated_env, monkeypatch, kind, seconds):
 
 
 @pytest.mark.parametrize(
-    ("chunks", "signed_out"),
+    ("chunks", "stops", "signed_out"),
     [
-        ([b"authentication ", b"required\n"], True),
-        ([b"x" * 300 + b" not signed", b" in\n"], True),
-        ([b"preunauthorized " + b"x" * 115, b"done\n"], False),
+        ([b"authentication ", b"required\n"], [False, True], True),
+        ([b"x" * 300 + b" not signed", b" in\n"], [False, True], True),
+        ([b"unauthorized", b" now"], [False, True], True),
+        ([b"Not signed in"], [False], True),
+        ([b"not signed in", b"to remote server\n"], [False, False], False),
+        ([b"preunauthorized " + b"x" * 115, b"done\n"], [False, False], False),
+        ([b"x" * 129, b"unauthorized\n"], [False, False], False),
+        (["éunauthorized ".encode() + b"x" * 115, b"done\n"], [False, False], False),
     ],
 )
-def test_agy_sign_in_line_split_between_reads(isolated_env, monkeypatch, chunks, signed_out):
+def test_agy_sign_in_line_split_between_reads(isolated_env, monkeypatch, chunks, stops, signed_out):
     stopped = []
 
     def fake(self, argv, *, receive, **kwargs):
-        stopped.append(any(receive(True, chunk) for chunk in chunks))
-        return CommandResult(0, stdout="{}")
+        stopped.extend(receive(True, chunk) for chunk in chunks)
+        return CommandResult(None, timed_out=True)
 
     monkeypatch.setattr(agents.ProcessTracker, "run", fake)
     path = str(_write_exe(Path(isolated_env["PATH"]) / "agy", ""))
-    read_agent(Agent("agy", "agy"), path, ProcessTracker(), isolated_env, None)
-    assert stopped == [signed_out]
+    answer = read_agent(Agent("agy", "agy"), path, ProcessTracker(), isolated_env, None)
+    assert stopped == stops
+    assert answer.message == ("Not signed in. Run agy and sign in." if signed_out else "timed out")

@@ -179,7 +179,7 @@ def claude_windows(result: str) -> dict[str, tuple[float, int, str]]:
         used = float(match[2])
         if slot in found or not number(used):
             continue
-        reset = re.search(r"\bresets (.+)", match[3])
+        reset = re.search(r".*\bresets (.+)", match[3])
         found[slot] = (min(100, used), length, reset[1] if reset else "")
     return found
 
