@@ -47,6 +47,8 @@ ARGS = {
 def _find(command: str, env: Mapping[str, str]) -> str | None:
     home = env.get("HOME", "")
     if command.startswith("~/"):
+        if not home:
+            return None
         command = home + command[1:]
     search = os.pathsep.join(filter(None, (env.get("PATH"), home + "/.local/bin" if home else "")))
     path = shutil.which(command, path=search)
@@ -152,8 +154,9 @@ def read_agent(
                 errors.extend(chunk)
                 if any(agy_auth(line) for line in errors.decode("utf-8", "replace").splitlines()):
                     reply = signed_out(command)
-                # Retain enough overlap for a phrase split between reads.
-                del errors[:-128]
+                # Keep enough of the last line for a phrase split between reads, never from inside a word.
+                if len(errors) > 128:
+                    errors[:] = re.sub(rb"^\w+", b"", errors[-128:])
             else:
                 pending.extend(chunk)
                 if chunk.rstrip().endswith(b"}"):
@@ -174,7 +177,7 @@ def read_agent(
                 search.insert(0, _guard(stack, state))
             run = tracker.run(
                 [path, *ARGS[kind]],
-                cwd=home,
+                cwd=home or None,
                 env={**env, "PATH": os.pathsep.join(search)},
                 timeout=timeout if timeout is not None else (15 if kind == "codex" else 30),
                 request=_requests() if kind == "codex" else None,

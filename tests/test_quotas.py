@@ -10,10 +10,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from greenlight import agents
 from greenlight.agents import discover, read_agent
 from greenlight.config import Agent, Config, validate_config_data
 from greenlight.manifest import read_manifest_version
-from greenlight.process import ProcessTracker
+from greenlight.process import CommandResult, ProcessTracker
 from greenlight.quotas import (
     DAY,
     SESSION,
@@ -27,6 +28,7 @@ from greenlight.quotas import (
     decode,
     parse_agy,
     parse_claude,
+    restore,
     window_label,
 )
 from test_pty_prs import _write_exe
@@ -403,3 +405,92 @@ def test_hostile_agent_data_is_bounded_and_safe(isolated_env):
         assert agy_auth("Warning: " + phrase.upper() + "!")
     for benign in ("preunauthorized", "not signed into", "authentication requirements", "Authenticated successfully"):
         assert not agy_auth(benign)
+
+
+def test_claude_text_between_share_and_reset():
+    zones = {"UTC": ZoneInfo("UTC")}
+    now = epoch("2026-12-25T10:00")
+    for between in (" · ", " ", " · day 4 of 7, ", " (day 4 of 7) · "):
+        answer = parse_claude({"result": PREFIX + f"Current session: 42% used{between}resets 3pm (UTC)"}, 0, now, zones)
+        assert answer.windows == (Window("session", 42, SESSION, epoch("2026-12-25T15:00")),)
+
+
+def test_codex_null_map_is_absent_and_map_without_codex_has_no_quota():
+    limits = {"primary": {"usedPercent": 42, "windowDurationMins": 300}}
+    for result, status in (
+        ({"rateLimitsByLimitId": None, "rateLimits": limits}, "ok"),
+        ({"rateLimitsByLimitId": {}, "rateLimits": limits}, "unavailable"),
+        ({"rateLimitsByLimitId": {"other": limits}, "rateLimits": limits}, "unavailable"),
+    ):
+        assert codex_reply(json.dumps({"id": 2, "result": result})).status == status
+
+
+def test_agy_share_keeps_its_half_percent():
+    bucket = {"id": "gemini-5h", "remaining_fraction": 0.425}
+    data = {"status": "SUCCESS", "command": {"data": {"groups": [{"buckets": [bucket]}]}}}
+    assert parse_agy(data, 0).windows[0].percent == 58
+
+
+def test_time_skipped_by_a_clock_change_is_the_next_day():
+    zones = {"Europe/Paris": ZoneInfo("Europe/Paris")}
+    now = epoch("2026-03-28T23:30")
+    assert claude_reset("2:30am (Europe/Paris)", now, zones) == epoch("2026-03-30T00:30")
+    assert claude_reset("3:30am (Europe/Paris)", now, zones) == epoch("2026-03-29T01:30")
+
+
+def test_kept_reading_from_the_future_is_rejected():
+    now = 1_800_000_000
+    window = {"slot": "week", "used": 10, "length": WEEK, "reset": now + DAY}
+    kept = {"tried": now, "read_at": now, "answer": {"status": "ok", "message": "", "windows": [window]}}
+    assert restore("claude", kept, now)
+    assert restore("claude", {**kept, "tried": now + 1}, now) is None
+    assert restore("claude", {**kept, "tried": now - 1}, now) is None
+
+
+def test_very_short_window_reads_one_minute():
+    assert window_label(24) == "1 min"
+
+
+def test_no_home_never_searches_the_root_directory(isolated_env):
+    path = _write_exe(Path(isolated_env["PATH"]) / "claude", 'print(\'{"result":"signed out"}\')')
+    for home in ({}, {"HOME": ""}):
+        env = {"PATH": isolated_env["PATH"], **home}
+        added = Agent("claude", "~/bin/sh")
+        assert discover(Config(agents=(added,)), env)[added] is None
+        answer = read_agent(Agent("claude", "claude"), str(path), ProcessTracker(kill_grace_s=0.1), env, None)
+        assert answer.status == "unavailable"
+
+
+@pytest.mark.parametrize(("kind", "seconds"), [("claude", 30), ("codex", 15), ("agy", 30)])
+def test_time_given_to_each_agent(isolated_env, monkeypatch, kind, seconds):
+    given = []
+
+    def fake(self, argv, *, timeout, **kwargs):
+        given.append(timeout)
+        return CommandResult(None, timed_out=True)
+
+    monkeypatch.setattr(agents.ProcessTracker, "run", fake)
+    path = str(_write_exe(Path(isolated_env["PATH"]) / kind, ""))
+    assert read_agent(Agent(kind, kind), path, ProcessTracker(), isolated_env, None) == Answer("failed", "timed out")
+    assert given == [seconds]
+
+
+@pytest.mark.parametrize(
+    ("chunks", "signed_out"),
+    [
+        ([b"authentication ", b"required\n"], True),
+        ([b"x" * 300 + b" not signed", b" in\n"], True),
+        ([b"preunauthorized " + b"x" * 115, b"done\n"], False),
+    ],
+)
+def test_agy_sign_in_line_split_between_reads(isolated_env, monkeypatch, chunks, signed_out):
+    stopped = []
+
+    def fake(self, argv, *, receive, **kwargs):
+        stopped.append(any(receive(True, chunk) for chunk in chunks))
+        return CommandResult(0, stdout="{}")
+
+    monkeypatch.setattr(agents.ProcessTracker, "run", fake)
+    path = str(_write_exe(Path(isolated_env["PATH"]) / "agy", ""))
+    read_agent(Agent("agy", "agy"), path, ProcessTracker(), isolated_env, None)
+    assert stopped == [signed_out]

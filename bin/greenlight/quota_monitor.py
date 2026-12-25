@@ -161,7 +161,7 @@ class QuotaMonitor:
                     self._start(agent, ctx)
                 elif agent not in previous:
                     reading = saved.get(agent)
-                    if not reading or now - reading.tried > OPEN_AGE:
+                    if not reading or not 0 <= now - reading.tried <= OPEN_AGE:
                         self._start(agent, ctx)
                     else:
                         self._schedule(agent, ctx, INTERVAL - (now - reading.tried))

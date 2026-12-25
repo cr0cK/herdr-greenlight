@@ -70,6 +70,7 @@ from greenlight.ui import (
 )
 
 EMPTY_MESSAGE = "No open pull request."
+NO_AGENT_MESSAGE = "No agent found on this host."
 LOADING_MESSAGE = "Loading…"
 DETAIL_GONE_MESSAGE = "No longer in the list: merged, closed or filtered out."
 
@@ -197,7 +198,7 @@ class MonitorApp:
 
     def _start_reads(self, ctx: LoopContext) -> None:
         cfg = self._config_result.config
-        if self._auto_fetch and (self._env.get("HOME") or self._env.get("PATH") or cfg.agents):
+        if self._auto_fetch:
             self.quotas.configure(cfg, ctx)
         if self._refresh_on_open:
             self.quotas.refresh(ctx)
@@ -545,10 +546,10 @@ class MonitorApp:
                 self._detail_gone = False
         elif prev_non_small == "narrow" and new_layout == "wide":
             if self._on_quota(self._list_scroll):
-                if self._narrow_page == "home" and not self._detail_scroll.offset:
+                if self._narrow_page == "home":
+                    # The quota row being read goes on in the right column, whatever was read there before.
                     self._list_scroll, self._detail_scroll = self._detail_scroll, self._list_scroll
-                else:
-                    self._list_scroll.to_start()
+                self._list_scroll.to_start()
             if self._narrow_page == "detail" and self._detail_pr is not None:
                 self._wide_focus = "detail"
                 self._sync_detail_scroll_owner(self._detail_pr)
@@ -950,7 +951,7 @@ class MonitorApp:
     def build_quota_components(self, now: float) -> list[Component]:
         if self.quotas.agents is None:
             return []
-        rows: list[Component] = []
+        rows: list[AgentName | QuotaGauge | Message] = []
         for agent in self.quotas.agents:
             key = f"quota:{agent.type}:{agent.command}"
             rows.append(AgentName(agent.name, key))
@@ -978,7 +979,7 @@ class MonitorApp:
                     )
             if message:
                 rows.append(Message(message, indent="agent", scroll_key=f"{key}:message"))
-        return quota_section(rows)
+        return quota_section(rows or [Message(NO_AGENT_MESSAGE, scroll_key="quota:empty")])
 
     def view(self, ctx: LoopContext) -> Page:
         now = self._now_fn()

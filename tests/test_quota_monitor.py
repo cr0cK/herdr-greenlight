@@ -374,3 +374,74 @@ def test_quota_permission_error_and_hidden_cleanup(monkeypatch, isolated_env):
     assert not ctx.submitted and not app.quotas.readings
     app.on_stop()
     assert json.loads(path.read_text()) == []
+
+
+def test_clock_moved_back_reads_again_instead_of_waiting(isolated_env):
+    _write_exe(Path(isolated_env["PATH"]) / "claude", """print('{"result":"signed out"}')""")
+    clock = [MOCK_NOW]
+    app, ctx = launch(isolated_env, clock)
+    finish(app, ctx)
+    app.on_stop()
+    app = MonitorApp(env=isolated_env, config_result=ConfigResult(blocks_prs=True), now_fn=lambda: clock[0])
+    ctx = _RecordingCtx()
+    app.on_start(ctx)
+    key, work = ctx.submitted.pop(0)
+    loaded = work()
+    clock[0] -= 86400
+    app.on_event(TaskResult(key, loaded), ctx)
+    assert app.is_refreshing and len(ctx.submitted) == 1
+    app.on_stop()
+
+
+def test_one_retry_timer_per_agent_and_none_once_hidden(isolated_env):
+    for name in ("claude", "codex"):
+        _write_exe(Path(isolated_env["PATH"]) / name, "raise SystemExit(1)")
+    clock = [MOCK_NOW]
+    app, ctx = launch(isolated_env, clock)
+
+    def retries():
+        return [k for k in ctx._timers if k.startswith("retry:")]
+
+    for _ in range(3):
+        app.request_refresh(ctx)
+        while ctx.submitted:
+            finish(app, ctx, Answer("failed", "timed out"))
+        assert len(retries()) == 2
+    app.apply_config(ConfigResult(Config(hide_agents=("codex",)), blocks_prs=True), ctx)
+    assert len(retries()) == 1
+    app.on_stop()
+
+
+def test_no_agent_line_without_home_or_path():
+    app, _ = launch({}, [MOCK_NOW])
+    assert "No agent found on this host." in screen(app)
+    app.on_stop()
+
+
+def test_quota_row_read_on_the_phone_goes_on_in_the_right_column():
+    app, _, _ = build_state_app("HOME")
+    ctx = _RecordingCtx(100, 10)
+    app.on_start(ctx)
+
+    def frame():
+        ctx.frame = app.view(ctx).measure_frame(ctx.cols, ctx.rows)
+
+    def resize(cols):
+        ctx.cols = cols
+        app.on_event(ResizeEvent(cols, 10), ctx)
+        frame()
+
+    frame()
+    for col, steps in ((5, 4), (95, 5)):
+        for _ in range(steps):
+            app.on_event(MouseEvent("wheel_down", 5, col), ctx)
+            frame()
+    assert app._list_scroll.offset and app._detail_scroll.offset
+    resize(48)
+    while not (app._list_scroll.anchor.key or "").startswith("quota:claude"):
+        app.on_event(MouseEvent("wheel_up", 5, 5), ctx)
+        frame()
+    reading = app._list_scroll.anchor.key
+    resize(100)
+    assert app._detail_scroll.anchor.key == reading and app._list_scroll.offset == 0
+    app.on_stop()

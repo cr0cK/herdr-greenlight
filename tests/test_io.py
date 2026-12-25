@@ -675,7 +675,8 @@ def test_app_stale_fetch_exception_does_not_cancel_current_fetch():
     app = MonitorApp(env={}, now_fn=lambda: MOCK_NOW, auto_fetch=True)
     ctx = _RecordingCtx(48, 40)
     app.on_start(ctx)
-    assert len(ctx.submitted) == 1
+    discovery = ctx.submitted.pop(0)[0]
+    assert discovery.startswith("discover:") and len(ctx.submitted) == 1
     old_key, _ = ctx.submitted[0]
 
     # Change exclude -> supersedes first fetch and starts second fetch.

@@ -37,7 +37,7 @@ def window_label(seconds: float | None) -> str:
     for size, unit in ((DAY, "d"), (3600, "h")):
         if seconds % size == 0:
             return f"{int(seconds // size)} {unit}"
-    return f"{int(seconds / 60 + 0.5)} min"
+    return f"{max(1, int(seconds / 60 + 0.5))} min"
 
 
 @dataclass(frozen=True)
@@ -166,7 +166,7 @@ def claude_reset(text: str, now: float, zones: dict[str, tzinfo]) -> int | None:
     return None
 
 
-_USAGE = re.compile(r"Current (session|week \(all models\)):\s*([0-9]+(?:\.[0-9]+)?)% used\s*(?:·.*)?")
+_USAGE = re.compile(r"Current (session|week \(all models\)):\s*([0-9]+(?:\.[0-9]+)?)% used\b(.*)")
 
 
 def claude_windows(result: str) -> dict[str, tuple[float, int, str]]:
@@ -179,7 +179,7 @@ def claude_windows(result: str) -> dict[str, tuple[float, int, str]]:
         used = float(match[2])
         if slot in found or not number(used):
             continue
-        reset = re.search(r"·\s*resets (.+)", match[0])
+        reset = re.search(r"\bresets (.+)", match[3])
         found[slot] = (min(100, used), length, reset[1] if reset else "")
     return found
 
@@ -216,9 +216,8 @@ def codex_reply(line: str, command: str = "codex") -> Answer | None:
     if data["id"] != 2:
         return None
     result = obj(data.get("result"))
-    bucket = (
-        obj(result["rateLimitsByLimitId"]).get("codex") if "rateLimitsByLimitId" in result else result.get("rateLimits")
-    )
+    limits = result.get("rateLimitsByLimitId")
+    bucket = result.get("rateLimits") if limits is None else obj(limits).get("codex")
     found = {}
     for slot in SLOTS["codex"]:
         item = obj(obj(bucket).get(slot))

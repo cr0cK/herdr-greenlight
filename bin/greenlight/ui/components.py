@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
 from greenlight.markdown import (
@@ -61,6 +61,10 @@ from greenlight.ui.tokens import (
     PR_ROW_HEIGHT,
     PRIMARY_BUTTON_ROWS,
     PRIMARY_BUTTON_WIDTH,
+    QUOTA_BAR_CELLS,
+    QUOTA_BAR_MIN_CELLS,
+    QUOTA_LABEL_WIDTH,
+    QUOTA_PERCENT_WIDTH,
     QUOTE_PREFIX_WIDTH,
     RULE_CHAR,
     SELECTION_ACTIVE_CHAR,
@@ -80,6 +84,7 @@ ButtonVariant = Literal["primary", "secondary"]
 FocusSide = Literal["list", "detail"]
 MessageTone = Literal["muted", "warning", "danger"]
 MessageGap = Literal["none", "row"]
+QuotaTone = Literal["normal", "warning", "full", "stale"]
 SelectionState = Literal["off", "active", "inactive"]
 CheckStatus = Literal["failed", "pending", "cancelled", "passed", "skipped", "unavailable", "none"]
 CheckItemStatus = Literal["failed", "pending"]
@@ -424,27 +429,28 @@ class QuotaGauge:
     percent: int
     pace: float | None
     reset: str
-    tone: str
+    tone: QuotaTone
     expired: bool
     scroll_key: str
+    gap: MessageGap = "none"
 
     def _layout(self, width: int) -> tuple[int, int, list[str]]:
-        start = 2 * INSET_X + max(6, display_width(self.label) + 1)
+        start = 2 * INSET_X + max(QUOTA_LABEL_WIDTH, display_width(self.label) + 1)
         if self.expired:
             return start, 0, wrap_text(self.reset, width - start)
-        cells = 12
+        cells = QUOTA_BAR_CELLS
         reset = self.reset
-        room = width - start - 8
+        room = width - start - QUOTA_PERCENT_WIDTH - FIELD_GAP
         if cells + len(reset) > room:
             reset = reset.removeprefix("resets ")
-            cells = max(5, min(cells, room - len(reset)))
+            cells = max(QUOTA_BAR_MIN_CELLS, min(cells, room - len(reset)))
             if cells + len(reset) > room:
                 reset = reset.removeprefix("in ")
         # A long, nonstandard duration can leave too little room even at minimum width.
         return start, cells, ([reset] if cells + len(reset) <= room else ["", reset])
 
     def measure(self, width: int) -> int:
-        return len(self._layout(width)[2])
+        return len(self._layout(width)[2]) + (GAP_ROW if self.gap == "row" else GAP_NONE)
 
     def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
         start, cells, lines = self._layout(width)
@@ -467,18 +473,16 @@ class QuotaGauge:
                     row, col + start + index, glyph, style=color if index < filled else style_for("muted_strong")
                 )
             percent = f"{self.percent} %"
-            grid.put_text(row, col + start + cells + 6 - len(percent), percent, style=color)
+            grid.put_text(row, col + start + cells + QUOTA_PERCENT_WIDTH - len(percent), percent, style=color)
         for i, line in enumerate(lines):
-            x = start + cells + 8 if cells and not i else start
+            x = start + cells + QUOTA_PERCENT_WIDTH + FIELD_GAP if cells and not i else start
             grid.put_text(row + i, col + x, line, style=muted, max_width=width - x)
-        return len(lines)
+        return self.measure(width)
 
 
-def quota_section(rows: list[Component]) -> list[Component]:
-    """Keep the rows separate so each window can anchor a scrolling page."""
-    if not rows:
-        return [Message("No agent found on this host.", gap="row", scroll_key="quota:empty")]
-    return [*rows, Message("", scroll_key="quota:gap")]
+def quota_section(rows: Sequence[AgentName | QuotaGauge | Message]) -> list[Component]:
+    """Keep the rows separate so each window can anchor a scrolling page, with a gap after the last."""
+    return [*rows[:-1], replace(rows[-1], gap="row")]
 
 
 @dataclass(frozen=True)
