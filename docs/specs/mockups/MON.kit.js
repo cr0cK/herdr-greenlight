@@ -84,10 +84,11 @@
       },
       'x-viewport': {
         summary: 'Scrollable page below the header',
-        attrs: { offset: ['0', '10'] },
+        attrs: { offset: ['0', '9', '10'] },
         note: 'Offset counts rows already scrolled out of view.',
         html: '<div><slot></slot></div>',
         css: `:host { overflow: hidden; }
+          :host([offset="9"]) div { margin-top: calc(-9 * var(--row)); }
           :host([offset="10"]) div { margin-top: calc(-10 * var(--row)); }`,
       },
       'x-settings': {
@@ -227,12 +228,12 @@
         css: ':host { ' + inset + 'padding-block: var(--row); white-space: pre-wrap; }',
       },
       'x-text': {
-        summary: 'Markdown emphasis, code, quote or link',
-        attrs: { variant: ['heading', 'bold', 'italic', 'quote', 'code', 'link'] },
+        summary: 'Markdown emphasis, code, quote, link or rule',
+        attrs: { variant: ['heading', 'bold', 'italic', 'quote', 'code', 'link', 'rule'] },
         sample: 'Summary',
         css: `:host { display: inline-block; vertical-align: top; } :host([variant="heading"]), :host([variant="bold"]) { font-weight: bold; }
           :host([variant="italic"]) { font-style: italic; }
-          :host([variant="heading"]) { color: var(--accent); } :host([variant="quote"]) { color: var(--muted); }
+          :host([variant="heading"]) { color: var(--accent); } :host([variant="quote"]), :host([variant="rule"]) { color: var(--muted); }
           :host([variant="code"]) { color: var(--code); } :host([variant="link"]) { text-decoration: underline; color: var(--link); }`,
       },
     },

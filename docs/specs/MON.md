@@ -79,10 +79,13 @@ be read on any machine that runs herdr, and on a phone, where
   narrow shows the detail when it had the focus (§4) and there is one, else the home page.
 - Under 36 columns or 10 rows, the screen shows only `Too small`. From 36 to 47 columns, which a phone gets
   with a larger text, the narrow layout gives way in this order, each step only when a line would not fit:
-  - in the header, the age goes, then one of the two blank cells before **Refresh**;
+  - in the header, the age goes, then one of the two blank cells before **Refresh**; on the settings page,
+    the version;
   - on a quota's line, the word `resets`, then cells of the bar, down to 5, then the word `in`;
-  - on a pull request's second line, the labels, then the end of the repository's name;
-  - the counts of the CI, and messages, go on to a second line between two words.
+  - on a pull request's second line, the labels, then the end of the repository's name.
+- What is not in the header nor in the list goes on to the lines below, at any width, whole pieces at a
+  time: the labels of a detail, its state, author and age, its additions and deletions after the branches,
+  the counts of the CI, and the words of a message. Only a piece longer than a line is cut (below).
 - **Colors** come from the terminal's own 16, so the screen follows the desktop's theme and the
   phone's. The background is the terminal's own everywhere, since the 16 hold no tint of it, but under a
   label, and under **Open on GitHub**, drawn in reverse. Only a label has a color of its own (§5). A
@@ -547,25 +550,26 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   file's errors, §10's first table, and all of §4 that P1 left: the selection, the focus, **Open on
   GitHub**, the host's browser and its failure. The components they need move from `MON.kit.js` to
   `kit.js` with their `source`: the pull request, the label, the CI and its bar, the detail,
-  the Markdown texts, a rule's line included, and the labels' two text colors.
+  the Markdown texts, and the labels' tokens, the mockup's sample colors included.
 - **Temporary restrictions**: no **Settings** button nor `s`, until `MON-P4`; no quotas: the
   narrow home page starts with the list, and the wide right column holds the detail alone.
 - **Acceptance**:
-  - Tests with a stub `gh`: each status of §5, a check run twice, more than 100 checks, labels, groups
-    and their order, 31 results, partial data with an exit code of 1, each message of §10's first
-    table, a timeout, an answer without the list, checks in error, a rerun not started yet after a
-    success, a failure past the first 100 checks, another `gh` account at the next opening, `GH_TOKEN`
-    set, two commit statuses of different contexts and two of the same one, a control character in a
-    title and in a description, a link with another scheme, each Markdown form of §6, a detail that is
-    gone, the kept list shown before the answer, then dropped when `exclude` changes, an excluded account and
-    an excluded repository, files readable by
+  - Tests with a stub `gh`: a `config.json` that is not JSON, and one that is a list; each status of §5,
+    a check run twice, more than 100 checks, labels, groups and their order, 31 results, partial data
+    with an exit code of 1, each message of §10's first table, a timeout, an answer without the list,
+    checks in error, a rerun not started yet after a success, a failure past the first 100 checks,
+    another `gh` account at the next opening, `GH_TOKEN` set, two commit statuses of different contexts
+    and two of the same one, a control character in a title and in a description, a link with another
+    scheme, each Markdown form of §6, a detail that is gone, the kept list shown before the answer, then
+    dropped when `exclude` changes, an excluded account and an excluded repository, files readable by
     the user alone, two writers at once.
   - In a pseudo-terminal, by keys and by pointer: open a detail and come back, both layouts and a resize
     between them; a selection that moves, then leaves the list, with the detail open and closed; `o` and a
     click with a browser, without one, and without a display.
   - Screens compared cell by cell, colors and links included, at 48x40 and 120x40, for each state of §11
     but the settings page's and `HOME-SCROLLED`, which needs the quotas, without the quotas nor **Settings**;
-    a list of 30 scrolled to its end; and `DETAIL` at 36 and 47 columns, where nothing overlaps.
+    a list of 30 scrolled to its end; and `DETAIL`, with an author of 39 characters, 6 labels and long
+    branches, at 36 and 47 columns, where nothing overlaps nor is lost.
   - In an isolated herdr session with the real `gh`: the same repositories and numbers as `gh search prs
     --author @me --state open --archived=false --sort updated --order desc --limit 30`, and the kept list
     on the screen within 300 ms of opening.
@@ -624,6 +628,7 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     same place and from a detail emptied meanwhile, the version drawn, and a resize between both
     layouts.
   - Screens compared cell by cell, colors included, for the three settings states of §11 and every state
-    whose header has the button.
+    whose header has the button; and `HOME` and `SETTINGS` at 36 and 47 columns, with `Refreshing…` and a
+    version as long as `v0.10.0`, where nothing overlaps.
   - In an isolated herdr session with the real `gh`, attached at 48x40: leaving out one repository takes its
     pull requests off the list, and ticking it brings them back.

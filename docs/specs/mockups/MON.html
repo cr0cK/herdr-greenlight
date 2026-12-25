@@ -121,7 +121,7 @@
       <x-button variant="secondary" data-goto="SETTINGS">Settings</x-button>
       <x-button variant="secondary" data-goto="HOME-SCROLLED">Refresh</x-button>
     </x-header>
-    <x-viewport offset="10">
+    <x-viewport offset="9">
       <x-quotas>
         <x-agent name="Claude">
           <x-quota window="5 h" percent="42" reset="resets in 2 h" used="▅▅▅▅▅" rest="▁▁│▁▁▁▁"></x-quota>
@@ -366,7 +366,11 @@ See the <x-text variant="link">cursor guide</x-text> for more examples.</x-descr
     <x-description><x-text variant="heading">Search history</x-text>
 
 Reuse the last query when opening a tab.
-Keep each workspace’s history separate.</x-description>
+Keep each workspace’s history separate.
+
+<x-text variant="rule">────────────────────────────────────────────</x-text>
+
+The history is lost when herdr stops.</x-description>
   </x-page>
 </template>
 
