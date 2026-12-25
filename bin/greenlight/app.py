@@ -531,12 +531,14 @@ class MonitorApp:
         if not url:
             return
         if find_browser(env=self._env) is None:
-            self._show_no_browser_footer(ctx)
+            self._copy_instead(url, ctx)
             return
         env = self._env
-        ctx.submit("open_browser", lambda: open_url(url, env=env))
+        ctx.submit(f"open_browser:{url}", lambda: open_url(url, env=env))
 
-    def _show_no_browser_footer(self, ctx: LoopContext) -> None:
+    def _copy_instead(self, url: str, ctx: LoopContext) -> None:
+        """No browser opened: a popup's links cannot be Ctrl+clicked in herdr, so give the link another way."""
+        ctx.copy(url)
         self._footer_message = NO_BROWSER_MESSAGE
         self._layout_dirty = True
         ctx.set_timer("clear_footer", self._footer_duration_s, repeat=False)
@@ -741,9 +743,9 @@ class MonitorApp:
                 self._sync_settings()
             self._layout_dirty = True
             return
-        if event.key == "open_browser":
+        if event.key.startswith("open_browser:"):
             if event.error is not None or event.value is False:
-                self._show_no_browser_footer(ctx)
+                self._copy_instead(event.key.removeprefix("open_browser:"), ctx)
             return
 
         if event.key == "load_cache" or event.key.startswith("load_cache:"):

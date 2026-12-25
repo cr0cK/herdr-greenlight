@@ -9,7 +9,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 
-NO_BROWSER_MESSAGE = "No browser on this host. Ctrl+click the button."
+NO_BROWSER_MESSAGE = "No browser opened on this host. The link was sent to your clipboard."
 _HTTP_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 _LAUNCH_CHECK_TIMEOUT_S = 1.5
 

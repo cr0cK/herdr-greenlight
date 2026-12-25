@@ -117,7 +117,8 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
 - **Open on GitHub** is both a link (OSC 8) and a target:
   - on the phone, a tap on it opens the link on the phone, and never reaches the plugin (`PLG` §6). The
     phone's system picks the app: GitHub's when it is installed and handles its links;
-  - on a desktop, a click opens the host's browser, and Ctrl+click is herdr's own.
+  - on a desktop, a click opens the host's browser. Ctrl+click does the same: herdr does not open the links
+    of a popup itself.
   - A link in a description is the same: a link and a target, with the same failure.
   - The phone also opens an address written in full in a title, instead of the pull request: accepted.
 - **Keys**:
@@ -150,9 +151,10 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
 - Arrows are read in both forms a terminal sends (`ESC [ A` and `ESC O A`). A lone `Esc` acts after
   50 ms without a following byte.
 - **The host's browser** is `xdg-open`, or `open` on macOS, started without a shell. When there is
-  none, or no display on Linux, or it fails, a line at the bottom reads
-  `No browser on this host. Ctrl+click the button.` for 5 seconds. (`WIDE-NO-BROWSER`) It is herdr's
-  default gesture; a user who changed it knows theirs.
+  none, or no display on Linux, or it fails, the link is sent to the clipboard of the user's terminal (OSC 52),
+  on their own machine when herdr is remote, and a line at the bottom reads
+  `No browser opened on this host. The link was sent to your clipboard.` for 5 seconds. (`WIDE-NO-BROWSER`) The terminal does not
+  answer, so the line says sent, not copied.
 
 ## 5. Pull requests
 

@@ -586,7 +586,7 @@ def _base_app(name: str) -> tuple[MonitorApp, int, int]:
             env=env,
             now_fn=now_fn,
             initial_snapshot=sample_snapshot(),
-            footer_message="No browser on this host. Ctrl+click the button.",
+            footer_message="No browser opened on this host. The link was sent to your clipboard.",
             auto_fetch=False,
         )
         return app, cols, rows

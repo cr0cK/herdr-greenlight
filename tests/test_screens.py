@@ -819,7 +819,7 @@ def test_screen_wide_no_browser_120x40():
         exp.put(r, 59, "│", S_MUTED)
     _quota_rows(exp, col=60)
     _fill_detail_284(exp, col=60, width=60, start_row=14, max_row=39, wide=True, gone=False)
-    exp.put(39, 2, "No browser on this host. Ctrl+click the button.", S_WARNING)
+    exp.put(39, 2, "No browser opened on this host. The link was sent to your clipboard.", S_WARNING)
     exp.assert_matches(grid)
 
 
