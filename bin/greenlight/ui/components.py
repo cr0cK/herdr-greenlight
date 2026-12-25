@@ -117,6 +117,12 @@ class FrameInfo:
                 return item
         return None
 
+    def region_at(self, row: int, col: int) -> ViewportRegion | None:
+        for item in reversed(self.regions):
+            if item.contains(row, col):
+                return item
+        return None
+
 
 def _semantic_key(value: Any) -> str:
     if isinstance(value, dict):
@@ -1160,16 +1166,20 @@ class Description:
         code_st = style_for("code")
 
         if isinstance(block, HeadingBlock):
-            wrapped = _wrap_styled_spans(_to_text_spans(block.spans, safe_urls), usable, usable)
+            indent = min(max(0, block.depth), MAX_LIST_DEPTH) * LIST_INDENT_STEP
+            inner_w = max(1, usable - indent)
+            wrapped = _wrap_styled_spans(_to_text_spans(block.spans, safe_urls), inner_w, inner_w)
             return (
-                [(0, "", fg, line) for line, _ in wrapped],
+                [(indent, "", fg, line) for line, _ in wrapped],
                 [("block", block_idx, off) for _, off in wrapped],
             )
 
         if isinstance(block, ParagraphBlock):
-            wrapped = _wrap_styled_spans(_to_text_spans(block.spans, safe_urls), usable, usable)
+            indent = min(max(0, block.depth), MAX_LIST_DEPTH) * LIST_INDENT_STEP
+            inner_w = max(1, usable - indent)
+            wrapped = _wrap_styled_spans(_to_text_spans(block.spans, safe_urls), inner_w, inner_w)
             return (
-                [(0, "", fg, line) for line, _ in wrapped],
+                [(indent, "", fg, line) for line, _ in wrapped],
                 [("block", block_idx, off) for _, off in wrapped],
             )
 
@@ -1199,36 +1209,43 @@ class Description:
             return out, anchors
 
         if isinstance(block, QuoteBlock):
-            inner_w = max(1, usable - QUOTE_PREFIX_WIDTH)
+            indent = min(max(0, block.depth), MAX_LIST_DEPTH) * LIST_INDENT_STEP
+            inner_w = max(1, usable - indent - QUOTE_PREFIX_WIDTH)
             wrapped = _wrap_styled_spans(_to_text_spans(block.spans, safe_urls), inner_w, inner_w)
             return (
-                [(0, f"{DIVIDER_CHAR} ", muted, line) for line, _ in wrapped],
+                [(indent, f"{DIVIDER_CHAR} ", muted, line) for line, _ in wrapped],
                 [("block", block_idx, off) for _, off in wrapped],
             )
 
         if isinstance(block, CodeBlock):
+            indent = min(max(0, block.depth), MAX_LIST_DEPTH) * LIST_INDENT_STEP
+            inner_w = max(1, usable - indent)
             out = []
             anchors = []
             for line_idx, raw_line in enumerate(block.lines or ("",)):
                 clean = sanitize(raw_line)
-                if display_width(clean) <= usable:
-                    out.append((0, "", code_st, [TextSpan(clean, "code")]))
+                if display_width(clean) <= inner_w:
+                    out.append((indent, "", code_st, [TextSpan(clean, "code")]))
                 else:
-                    out.append((0, "", code_st, [TextSpan(truncate_visible(clean, usable), "code")]))
+                    out.append((indent, "", code_st, [TextSpan(truncate_visible(clean, inner_w), "code")]))
                 anchors.append(("block", block_idx, line_idx))
             return out, anchors
 
         if isinstance(block, TableBlock):
+            indent = min(max(0, block.depth), MAX_LIST_DEPTH) * LIST_INDENT_STEP
+            inner_w = max(1, usable - indent)
             out = []
             anchors = []
             for line_idx, raw_line in enumerate(block.lines):
                 clean = sanitize(raw_line)
-                out.append((0, "", fg, [TextSpan(truncate_visible(clean, usable), "plain")]))
+                out.append((indent, "", fg, [TextSpan(truncate_visible(clean, inner_w), "plain")]))
                 anchors.append(("block", block_idx, line_idx))
             return out, anchors
 
         if isinstance(block, RuleBlock):
-            return [(0, "", muted, [TextSpan(RULE_CHAR * usable, "rule")])], [("block", block_idx, 0)]
+            indent = min(max(0, block.depth), MAX_LIST_DEPTH) * LIST_INDENT_STEP
+            inner_w = max(1, usable - indent)
+            return [(indent, "", muted, [TextSpan(RULE_CHAR * inner_w, "rule")])], [("block", block_idx, 0)]
 
         if isinstance(block, TruncatedBlock):
             wrapped = _wrap_styled_spans([TextSpan(block.text, "quote")], usable, usable)

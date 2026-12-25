@@ -204,20 +204,32 @@ def test_markdown_never_raises_on_hostile_nesting_or_numbers():
 
 
 def test_markdown_parse_stays_linear_on_20k_adversarial_inputs():
-    # no 20,000-character input makes the parser slower than linear.
+    # No 20,000-character input makes the parser slower than linear.
     cases = {
         "backticks": "before " + "`" * 19_993,
         "alt_backticks": ("`` ` " * 4_000)[:20_000],
         "stars": ("*a " * 6_667)[:20_000],
+        "stars_one_close": ("*a " * 6_665) + "b*",
         "double_stars": ("**a " * 5_000)[:20_000],
+        "double_stars_one_close": ("**a " * 4_998) + "b**",
         "underscores": ("_a " * 6_667)[:20_000],
+        "underscores_one_close": ("_a " * 6_665) + "b_",
+        "double_underscores_one_close": ("__a " * 4_998) + "b__",
         "brackets": "[" * 20_000,
         "bracket_pairs": ("[[" * 5_000) + ("]]" * 5_000),
         "open_links": ("[a](http://x" * 1_667)[:20_000],
+        "open_links_one_close": ("[a](" * 4_999) + ")",
+        "open_links_space_one_close": ("[a]( " * 3_999) + ")",
+        "open_images_one_close": ("![a](" * 3_999) + ")",
         "open_angle_links": ("[a](<" * 4_000)[:20_000],
+        "open_angle_links_gt": ("[a](<" * 3_999) + ">",
+        "open_angle_links_gt_paren": ("[a](<" * 3_999) + ">)",
+        "open_titled_links_one_close": ('[a](x "' * 2_856) + '")',
         "less_than": "<" * 20_000,
         "open_tags": ("<a href='x'>" * 1_667)[:20_000],
+        "open_tags_one_close": ("<a href='http://x'>" * 1_050) + "</a>",
         "unclosed_tag_attr": ("<a b='c" * 2_857)[:20_000] + ">",
+        "tag_attr_one_close": ("<a b='" * 3_332) + "'>",
         "greater_than": ">" * 20_000,
         "nested_lists": "\n".join(f"{'  ' * (i % 10)}- item {i}" for i in range(1_200))[:20_000],
         "nested_quotes": ("> > > quote text\n" * 1_200)[:20_000],
@@ -232,19 +244,19 @@ def test_markdown_parse_stays_linear_on_20k_adversarial_inputs():
 
 
 def test_description_draw_stays_linear_on_long_link_and_20k_body():
-    # Drawing a long link or a 20,000-character description stays linear: each URL is sanitized once, not per cell.
+    # Drawing and serializing a long link or 20,000-character body stays linear and bounded in output size.
     from greenlight.ui import Viewport
 
     long_url = "https://example.com/" + ("a" * 2_000)
     long_link_body = "[" + ("x " * 1_000) + f"]({long_url})"
     blocks = parse_markdown(long_link_body)
 
-    def _draw(content, cols: int) -> Grid:
+    def _draw_and_render(content, cols: int) -> tuple[Grid, bytes]:
         grid = Grid(cols, 40)
         Viewport(children=[Description(content)], offset=0).draw(grid, 0, 0, 36, cols)
-        return grid
+        return grid, grid.render_diff(None)
 
-    elapsed_ms, grid = _cpu_ms(lambda: _draw(blocks, 60))
+    elapsed_ms, (grid, _) = _cpu_ms(lambda: _draw_and_render(blocks, 60))
     assert elapsed_ms < LINEAR_CPU_MS, f"drawing a long link took {elapsed_ms:.1f} ms"
 
     # All link cells share the sanitized URL object.
@@ -257,5 +269,151 @@ def test_description_draw_stays_linear_on_long_link_and_20k_body():
     # Also test a ~19,600-char description with repeated long links drawn in a 40-row viewport.
     many_links = "\n\n".join(f"See [{'word ' * 30}]({long_url}) item {i}" for i in range(9))
     blocks2 = parse_markdown(many_links)
-    elapsed_ms, _ = _cpu_ms(lambda: _draw(blocks2, 48))
+    elapsed_ms, _ = _cpu_ms(lambda: _draw_and_render(blocks2, 48))
     assert elapsed_ms < LINEAR_CPU_MS, f"drawing a 20,000-character body took {elapsed_ms:.1f} ms"
+
+    # Wide glyphs inside a long OSC 8 link must keep the link open across cursor resync moves.
+    huge_url = "https://example.com/" + ("a" * 16_000)
+    wide_link_body = "[" + ("雪 " * 800) + f"]({huge_url})"
+    wide_blocks = parse_markdown(wide_link_body)
+    elapsed_ms, (_, raw_frame) = _cpu_ms(lambda: _draw_and_render(wide_blocks, 120))
+    assert elapsed_ms < LINEAR_CPU_MS, f"drawing wide-char long link took {elapsed_ms:.1f} ms"
+    assert len(raw_frame) < 600_000, f"wide-char long link frame bloated to {len(raw_frame)} bytes"
+    # On one row of wide glyphs sharing a destination, the URL is emitted once rather than per glyph.
+    single_row = parse_markdown("[" + ("雪 " * 18) + f"]({huge_url})")
+    row_grid = Grid(60, 5)
+    Description(single_row).draw(row_grid, 0, 0, 60)
+    row_bytes = row_grid.render_diff(None)
+    assert row_bytes.count(huge_url.encode("utf-8")) == 1
+
+
+def test_markdown_indented_code_and_code_spans_before_emphasis():
+    # Indented code blocks preserve HTML comment openers instead of swallowing later paragraphs.
+    indented = parse_markdown("First\n\n    echo '<!--'\n\nVisible after")
+    assert indented == (
+        ParagraphBlock(spans=(markdown_mod.InlineSpan(text="First"),)),
+        CodeBlock(lines=("echo '<!--'",)),
+        ParagraphBlock(spans=(markdown_mod.InlineSpan(text="Visible after"),)),
+    )
+
+    tab_indented = parse_markdown("First\n\n\techo '<!--'\n\nVisible after")
+    assert tab_indented == indented
+
+    # Indented text directly following a paragraph line continues the paragraph rather than starting code.
+    para_cont = parse_markdown("First\n    <!-- hidden -->\nAfter")
+    assert not any(isinstance(b, CodeBlock) for b in para_cont)
+    joined_cont = " ".join(s.text for b in para_cont if hasattr(b, "spans") for s in b.spans)
+    assert "First" in joined_cont and "After" in joined_cont and "hidden" not in joined_cont
+
+    # Code spans take precedence over surrounding emphasis delimiters.
+    emph_code = parse_markdown("Use **the `**` operator** here.")
+    assert len(emph_code) == 1
+    assert isinstance(emph_code[0], ParagraphBlock)
+    assert [(s.variant, s.text) for s in emph_code[0].spans] == [
+        ("plain", "Use "),
+        ("bold", "the "),
+        ("code", "**"),
+        ("bold", " operator"),
+        ("plain", " here."),
+    ]
+
+    for body, expected_outer, expected_code in (
+        ("a *x `*` y* z", "italic", "*"),
+        ("a _x `_` y_ z", "italic", "_"),
+        ("a __x `__` y__ z", "bold", "__"),
+        ("**`**`**", "bold", "**"),
+    ):
+        parsed = parse_markdown(body)
+        assert len(parsed) == 1 and isinstance(parsed[0], ParagraphBlock)
+        assert ("code", expected_code) in [(s.variant, s.text) for s in parsed[0].spans]
+        assert expected_code not in "".join(s.text for s in parsed[0].spans if s.variant == "plain")
+        if expected_outer in ("italic", "bold") and "x " in body:
+            assert (expected_outer, "x ") in [(s.variant, s.text) for s in parsed[0].spans]
+
+
+def test_markdown_nested_list_blocks_and_blank_lines():
+    # List context survives blank lines and uses the parent item's content indentation.
+    nested_tasks = parse_markdown("1. Parent\n\n   - [x] Child\n   - [ ] Another\n2. Next")
+    assert [(b.depth, b.kind, b.number, b.checked) for b in nested_tasks if isinstance(b, ListItemBlock)] == [
+        (0, "ordered", 1, None),
+        (1, "task", None, True),
+        (1, "task", None, False),
+        (0, "ordered", 2, None),
+    ]
+
+    # Indented fenced code blocks inside a list item stay CodeBlocks (both 2-space and 4-space, tight or loose).
+    for sample in (
+        "- Run this:\n  ```sh\n  echo hi\n  ```\n",
+        "- Run this:\n\n  ```sh\n  echo hi\n  ```\n",
+        "- Run this:\n    ```sh\n    echo hi\n    ```\n",
+        "- Run this:\n\n    ```sh\n    echo hi\n    ```\n",
+    ):
+        blocks = parse_markdown(sample)
+        assert len(blocks) == 2
+        assert isinstance(blocks[0], ListItemBlock) and blocks[0].depth == 0
+        assert isinstance(blocks[1], CodeBlock) and blocks[1].depth == 1
+        assert blocks[1].lines == ("echo hi",)
+
+        grid = Grid(48, 8)
+        Description(blocks).draw(grid, 0, 0, 48)
+        plain_rows = grid.plain_rows()
+        code_row_idx = next(i for i, row in enumerate(plain_rows) if "echo hi" in row)
+        assert plain_rows[code_row_idx].index("echo hi") == tokens.INSET_X + tokens.LIST_INDENT_STEP
+        assert grid.cells[code_row_idx][tokens.INSET_X + tokens.LIST_INDENT_STEP].style == tokens.style_for("code")
+        assert "sh" not in "\n".join(plain_rows)
+
+    # Nested paragraphs, ordered lists, indented code (preserving HTML comments), and 4-space nested lists.
+    rich = parse_markdown(
+        "- Outer\n"
+        "\n"
+        "  Second paragraph inside outer.\n"
+        "\n"
+        "      echo '<!--'\n"
+        "\n"
+        "  1. Ordered child\n"
+        "  2. Second ordered child\n"
+        "     - Grandchild under ordered item\n"
+        "\n"
+        "Top level again.\n"
+    )
+    assert [(type(b).__name__, b.depth) for b in rich] == [
+        ("ListItemBlock", 0),
+        ("ParagraphBlock", 1),
+        ("CodeBlock", 1),
+        ("ListItemBlock", 1),
+        ("ListItemBlock", 1),
+        ("ListItemBlock", 2),
+        ("ParagraphBlock", 0),
+    ]
+    assert isinstance(rich[2], CodeBlock) and rich[2].lines == ("echo '<!--'",)
+    grid = Grid(60, 20)
+    Description(rich).draw(grid, 0, 0, 60)
+    rows = grid.plain_rows()
+    para_row = next(row for row in rows if "Second paragraph inside outer." in row)
+    assert para_row.index("Second paragraph inside outer.") == tokens.INSET_X + tokens.LIST_INDENT_STEP
+    top_row = next(row for row in rows if "Top level again." in row)
+    assert top_row.index("Top level again.") == tokens.INSET_X
+
+    # Four-space indentation nests items and child blocks under both unordered and ordered parents.
+    four_space = parse_markdown("- Level 0\n    - Level 1\n        - Level 2\n1. One\n    - Subtask\n")
+    assert [(b.depth, b.kind) for b in four_space if isinstance(b, ListItemBlock)] == [
+        (0, "unordered"),
+        (1, "unordered"),
+        (2, "unordered"),
+        (0, "ordered"),
+        (1, "unordered"),
+    ]
+
+
+def test_markdown_comment_opened_inside_a_paragraph_never_hides_the_next_one() -> None:
+    def text(body: str) -> str:
+        return "\n".join("".join(s.text for s in b.spans) for b in parse_markdown(body))
+
+    assert text("Type <!-- to open.\n\nStill shown.\n\nVisible <!-- hidden --> after.") == (
+        "Type <!-- to open.\nStill shown.\nVisible  after."
+    )
+    assert text("- Last\n\n    echo '<!--'\n\nNext\n\n<!-- hidden -->") == "Last\necho '<!--'\nNext"
+    # A comment that starts its block holds blank lines, in a list item and in a quote too.
+    for opening in ("", "- ", "1. ", "> ", "  "):
+        assert "hidden" not in text(f"Before\n\n{opening}<!-- hidden\n\nhidden too\n\n-->\n\nAfter")
+        assert "After" in text(f"Before\n\n{opening}<!-- hidden\n\nhidden too\n\n-->\n\nAfter")

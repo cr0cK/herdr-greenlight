@@ -200,6 +200,43 @@ class PrSnapshot:
     prs: tuple[PullRequest, ...]
 
 
+# Epoch 0 (1970-01-01T00:00:00Z) through 9999-12-30T00:00:00Z avoids year 0 / year 10000
+# overflow across every timezone offset when converting to local time.
+_MIN_TIMESTAMP = 0.0
+_MAX_TIMESTAMP = 253_402_214_400.0
+
+
+def _is_valid_utf8_str(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _clean_utf8_str(value: Any) -> str:
+    text = str(value or "")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-8", errors="replace").decode("utf-8")
+    return text
+
+
+def _is_supported_timestamp(ts: Any) -> bool:
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts):
+        return False
+    if ts < _MIN_TIMESTAMP or ts > _MAX_TIMESTAMP:
+        return False
+    try:
+        datetime.fromtimestamp(ts).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return False
+    return True
+
+
 def parse_iso_timestamp(value: str | None) -> float | None:
     """Parse an ISO-8601 timestamp (including trailing Z on Python 3.10) to epoch seconds."""
     if not value or not isinstance(value, str):
@@ -219,7 +256,10 @@ def parse_iso_timestamp(value: str | None) -> float | None:
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.timestamp()
+    ts = dt.timestamp()
+    if not _is_supported_timestamp(ts):
+        return None
+    return ts
 
 
 def format_activity_age(updated_at: str | None, now: float) -> str:
@@ -236,8 +276,11 @@ def format_activity_age(updated_at: str | None, now: float) -> str:
         return f"{int(elapsed // 3600)} h"
     if elapsed < 30 * 86400:
         return f"{int(elapsed // 86400)} d"
-    dt = datetime.fromtimestamp(ts).astimezone()
-    now_dt = datetime.fromtimestamp(now).astimezone()
+    try:
+        dt = datetime.fromtimestamp(ts).astimezone()
+        now_dt = datetime.fromtimestamp(now).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return ""
     day = f"{_MONTHS[dt.month - 1]} {dt.day}"
     return day if dt.year == now_dt.year else f"{day}, {dt.year}"
 
@@ -637,22 +680,38 @@ def parse_graphql_response(
 
         prs.append(
             PullRequest(
-                owner=owner,
-                repo=repo_name,
+                owner=_clean_utf8_str(owner),
+                repo=_clean_utf8_str(repo_name),
                 number=number,
-                title=str(node.get("title") or ""),
-                url=str(node.get("url") or ""),
+                title=_clean_utf8_str(node.get("title")),
+                url=_clean_utf8_str(node.get("url")),
                 is_draft=bool(node.get("isDraft")),
-                updated_at=str(node.get("updatedAt") or ""),
-                author=pr_author or "ghost",
-                head_ref=str(node.get("headRefName") or ""),
-                base_ref=str(node.get("baseRefName") or ""),
+                updated_at=_clean_utf8_str(node.get("updatedAt")),
+                author=_clean_utf8_str(pr_author or "ghost"),
+                head_ref=_clean_utf8_str(node.get("headRefName")),
+                base_ref=_clean_utf8_str(node.get("baseRefName")),
                 additions=int(node.get("additions") or 0),
                 deletions=int(node.get("deletions") or 0),
-                labels=tuple(parsed_labels),
+                labels=tuple(
+                    PullRequestLabel(
+                        name=_clean_utf8_str(lbl.name),
+                        swatch_hex=_clean_utf8_str(lbl.swatch_hex) if lbl.swatch_hex is not None else None,
+                    )
+                    for lbl in parsed_labels
+                ),
                 total_labels=total_labels,
-                checks=checks,
-                body=str(node.get("body") or ""),
+                checks=CheckSummary(
+                    status=checks.status,
+                    total=checks.total,
+                    passed=checks.passed,
+                    failed=checks.failed,
+                    pending=checks.pending,
+                    cancelled=checks.cancelled,
+                    skipped=checks.skipped,
+                    failed_names=tuple(_clean_utf8_str(n) for n in checks.failed_names),
+                    pending_names=tuple(_clean_utf8_str(n) for n in checks.pending_names),
+                ),
+                body=_clean_utf8_str(node.get("body")),
             )
         )
 
@@ -816,13 +875,11 @@ def snapshot_from_dict(data: Any) -> PrSnapshot | None:
     total_count = data.get("total_count")
     raw_prs = data.get("prs")
     if (
-        not isinstance(viewer_login, str)
-        or not isinstance(author, str)
+        not _is_valid_utf8_str(viewer_login)
+        or not _is_valid_utf8_str(author)
         or not isinstance(exclude, list)
-        or not all(isinstance(e, str) for e in exclude)
-        or isinstance(fetched_at, bool)
-        or not isinstance(fetched_at, (int, float))
-        or not math.isfinite(fetched_at)
+        or not all(_is_valid_utf8_str(e) for e in exclude)
+        or not _is_supported_timestamp(fetched_at)
         or not _is_nonneg_int(total_count)
         or not isinstance(raw_prs, list)
     ):
@@ -844,18 +901,20 @@ def snapshot_from_dict(data: Any) -> PrSnapshot | None:
             return None
         labels: list[PullRequestLabel] = []
         for lbl in raw_labels:
-            if not isinstance(lbl, dict) or not isinstance(lbl.get("name"), str):
+            if not isinstance(lbl, dict) or not _is_valid_utf8_str(lbl.get("name")):
                 return None
             swatch = lbl.get("swatch_hex")
-            if swatch is not None and not isinstance(swatch, str):
+            if swatch is not None and not _is_valid_utf8_str(swatch):
                 return None
             labels.append(PullRequestLabel(name=lbl["name"], swatch_hex=swatch))
 
         str_fields = ("owner", "repo", "title", "url", "updated_at", "author", "head_ref", "base_ref")
-        if any(not isinstance(item.get(f), str) for f in str_fields):
+        if any(not _is_valid_utf8_str(item.get(f)) for f in str_fields):
+            return None
+        if item["updated_at"] and parse_iso_timestamp(item["updated_at"]) is None:
             return None
         body = item.get("body", "")
-        if not isinstance(body, str):
+        if not _is_valid_utf8_str(body):
             return None
         if not isinstance(item.get("is_draft"), bool):
             return None
@@ -873,9 +932,9 @@ def snapshot_from_dict(data: Any) -> PrSnapshot | None:
         raw_pending_names = chk.get("pending_names", [])
         if (
             not isinstance(raw_failed_names, list)
-            or not all(isinstance(n, str) for n in raw_failed_names)
+            or not all(_is_valid_utf8_str(n) for n in raw_failed_names)
             or not isinstance(raw_pending_names, list)
-            or not all(isinstance(n, str) for n in raw_pending_names)
+            or not all(_is_valid_utf8_str(n) for n in raw_pending_names)
         ):
             return None
 

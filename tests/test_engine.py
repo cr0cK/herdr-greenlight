@@ -901,3 +901,172 @@ def test_description_scroll_anchor_survives_reflow_and_inserted_siblings():
     g_after = Grid(60, 8)
     Viewport(children=wide_children, scroll=state).draw(g_after, 0, 0, 8, 60)
     assert "2. Run :split" in g_after.plain_rows()[0]
+
+
+def _replay_osc8_stream(data: bytes, cols: int, rows: int, screen: list[list[tuple[str, str]]] | None = None):
+    """Apply ANSI cursor moves, clear, and OSC 8 hyperlinks onto a `(char, link)` screen."""
+    text = data.decode("utf-8")
+    if screen is None:
+        screen = [[(" ", "") for _ in range(cols)] for _ in range(rows)]
+    cur_r = 0
+    cur_c = 0
+    cur_link = ""
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == "\x1b":
+            if i + 1 < n and text[i + 1] == "[":
+                end = i + 2
+                while end < n and not ("@" <= text[end] <= "~"):
+                    end += 1
+                params = text[i + 2 : end]
+                final = text[end] if end < n else ""
+                if final == "H":
+                    parts = params.split(";") if params else []
+                    cur_r = (int(parts[0]) - 1) if len(parts) >= 1 and parts[0] else 0
+                    cur_c = (int(parts[1]) - 1) if len(parts) >= 2 and parts[1] else 0
+                elif final == "J":
+                    screen = [[(" ", "") for _ in range(cols)] for _ in range(rows)]
+                i = end + 1
+                continue
+            if i + 1 < n and text[i + 1] == "]":
+                st = text.find("\x1b\\", i + 2)
+                assert st != -1, "unterminated OSC sequence"
+                payload = text[i + 2 : st]
+                if payload.startswith("8;;"):
+                    cur_link = payload[3:]
+                i = st + 2
+                continue
+        ch = text[i]
+        w = display_width(ch)
+        if 0 <= cur_r < rows and 0 <= cur_c < cols:
+            screen[cur_r][cur_c] = (ch, cur_link)
+            if w == 2 and cur_c + 1 < cols:
+                screen[cur_r][cur_c + 1] = ("", cur_link)
+        cur_c += max(1, w)
+        i += 1
+    assert cur_link == "", "OSC 8 link must be closed before the end of the frame"
+    return screen
+
+
+def test_grid_render_diff_preserves_link_across_cursor_moves_without_leaking():
+    url = "https://example.com/" + ("x" * 200)
+    g1 = Grid(24, 4)
+    g1.put_text(1, 2, "雪 雪 ", link=url)
+    g1.put_text(1, 14, "right")
+    g1.put_text(2, 2, "below")
+
+    full_out = g1.render_diff(None)
+    # Cursor resync moves after wide glyphs must not reopen the same OSC 8 destination.
+    assert full_out.count(url.encode("utf-8")) == 1
+    screen = _replay_osc8_stream(full_out, 24, 4)
+    for r in range(4):
+        for c in range(24):
+            expected_link = url if (r == 1 and 2 <= c < 8) else ""
+            assert screen[r][c][1] == expected_link, f"unexpected link at row {r} col {c}: {screen[r][c]}"
+
+    # Incremental diff: change another wide-glyph link cell and an unrelated non-link cell on the next row.
+    g2 = Grid(24, 4)
+    g2.put_text(1, 2, "雪 雪 雪", link=url)
+    g2.put_text(1, 14, "right")
+    g2.put_text(2, 2, "below!")
+    diff_out = g2.render_diff(g1)
+    assert diff_out.count(url.encode("utf-8")) == 1
+    screen2 = _replay_osc8_stream(diff_out, 24, 4, screen=screen)
+    for r in range(4):
+        for c in range(24):
+            expected_link = url if (r == 1 and 2 <= c < 10) else ""
+            assert screen2[r][c][1] == expected_link, f"diff leaked link at row {r} col {c}: {screen2[r][c]}"
+
+
+def test_loop_restores_all_signal_handlers_when_on_stop_raises(pty_terminal, monkeypatch):
+    _, _, term = pty_terminal
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    tracked = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGWINCH)
+    saved = {sig: signal.getsignal(sig) for sig in tracked}
+    during_stop: dict[int, object] = {}
+
+    class FailingStopApp:
+        def on_start(self, ctx: LoopContext) -> None:
+            ctx.quit(0)
+
+        def on_event(self, event: Event, ctx: LoopContext) -> None:
+            pass
+
+        def view(self, ctx: LoopContext) -> Page:
+            return Page(header=Header(), narrow=Viewport())
+
+        def on_stop(self) -> None:
+            for sig in tracked:
+                during_stop[sig] = signal.getsignal(sig)
+            raise RuntimeError("boom-stop")
+
+    code = run_loop(FailingStopApp(), terminal=term)
+    assert code == 1
+    assert during_stop[signal.SIGINT] == term._on_stop_signal
+    assert during_stop[signal.SIGTERM] == term._on_stop_signal
+    assert during_stop[signal.SIGHUP] == term._on_stop_signal
+    assert during_stop[signal.SIGWINCH] == term._on_sigwinch
+    for sig in tracked:
+        assert signal.getsignal(sig) == saved[sig], f"handler for {sig} was not restored"
+
+
+def test_loop_tap_after_key_or_wheel_in_same_read_hits_updated_layout():
+    in_r, in_w = os.pipe()
+    out_r, out_w = os.pipe()
+    os.set_blocking(in_r, False)
+    os.set_blocking(out_r, False)
+    actions: list[str] = []
+
+    class SequenceApp:
+        def __init__(self) -> None:
+            self.page_name = "home"
+            self.scroll = ScrollState()
+
+        def on_start(self, ctx: LoopContext) -> None:
+            ctx.cols, ctx.rows = 48, 14
+
+        def on_event(self, event: Event, ctx: LoopContext) -> None:
+            if isinstance(event, KeyEvent):
+                if event.key == "enter":
+                    self.page_name = "detail"
+                    actions.append("enter")
+                elif event.key == "q":
+                    ctx.quit(0)
+            elif isinstance(event, MouseEvent) and event.kind == "wheel_down":
+                region = ctx.region_at(event.row, event.col)
+                if region is not None:
+                    self.scroll.step(1, region)
+                    actions.append(f"wheel:{self.scroll.offset}")
+            elif isinstance(event, TargetEvent):
+                actions.append(f"tap:{event.target.action}:{event.target.payload}")
+                if event.target.action == "back":
+                    self.page_name = "home"
+
+        def view(self, ctx: LoopContext) -> Page:
+            if self.page_name == "detail":
+                return Page(
+                    header=Header(repository="reed #1", back=Button("Back", action="back", variant="secondary")),
+                    narrow=Viewport(children=[Message("Detail")], region_id="detail"),
+                )
+            buttons = [Button(f"Item {i}", action="pick", variant="secondary", payload=i) for i in range(6)]
+            return Page(
+                header=Header(),
+                narrow=Viewport(children=buttons, scroll=self.scroll, region_id="main"),
+            )
+
+        def on_stop(self) -> None:
+            pass
+
+    try:
+        term = Terminal(in_fd=in_r, out_fd=out_w)
+        # Single chunk: Enter opens detail, tap (row 2 col 4 in 1-based) hits Back,
+        # wheel_down scrolls list by 1 row so Item 1 moves into row 6 (1-based row 7), tap hits Item 1, then q quits.
+        payload = b"\r\x1b[<0;4;2M\x1b[<0;4;2m\x1b[<65;4;6M\x1b[<0;4;7M\x1b[<0;4;7mq"
+        os.write(in_w, payload)
+        code = run_loop(SequenceApp(), terminal=term)
+        assert code == 0
+        assert actions == ["enter", "tap:back:None", "wheel:1", "tap:pick:1"]
+    finally:
+        for fd in (in_r, in_w, out_r, out_w):
+            os.close(fd)

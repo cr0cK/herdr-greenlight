@@ -359,9 +359,6 @@ class Grid:
                         continue
 
                 if cur_row != r or cur_col != c:
-                    if cur_link:
-                        out.append(_osc8(""))
-                        cur_link = ""
                     out.append(f"\x1b[{r + 1};{c + 1}H")
                     cur_row = r
                     cur_col = c

@@ -42,6 +42,7 @@ L_UI = Style(rgb_fg=(0xFF, 0xFF, 0xFF), rgb_bg=(0x50, 0x38, 0x9B))
 L_TESTS = Style(rgb_fg=(0x10, 0x15, 0x1D), rgb_bg=(0xB8, 0xE4, 0xFF))
 L_DOCS = Style(rgb_fg=(0xFF, 0xFF, 0xFF), rgb_bg=(0x21, 0x59, 0x4B))
 L_BUILD = Style(rgb_fg=(0x10, 0x15, 0x1D), rgb_bg=(0xFF, 0xE0, 0x99))
+L_SECURITY = Style(rgb_fg=(0xFF, 0xFF, 0xFF), rgb_bg=(0xD9, 0x3F, 0x0B))
 
 URL_284 = "https://github.com/avery/reed/pull/284"
 URL_281 = "https://github.com/avery/reed/pull/281"
@@ -630,48 +631,177 @@ def test_screen_wide_no_browser_120x40():
     exp.assert_matches(grid)
 
 
+def _fill_list_30_end_column(exp: ExpectedScreen, *, width: int) -> None:
+    """Populate the visible tail of the 30-PR list scrolled to its end (PR #282 row 2 through cap message)."""
+    # Row 4 shows the second line of PR #282 (19th PR, index 18); row 5 is its blank third line.
+    exp.put_runs(
+        4,
+        4,
+        [
+            ("twill", S_MUTED),
+            ("  ", S_FG),
+            ("CI 4/4", S_SUCCESS_B),
+            ("  ", S_FG),
+            ("19 min", S_MUTED),
+            ("  ", S_FG),
+            (" ui ", L_UI),
+        ],
+    )
+    row = 6
+    for i in range(19, 30):
+        number = 300 - i
+        is_draft = i % 7 == 0
+        is_last = i == 29
+        if is_last:
+            exp.put(row, 0, "▌", S_ACCENT)
+            exp.put(row + 1, 0, "▌", S_ACCENT)
+        exp.put(row, 2, "✓", S_SUCCESS_B)
+        x = exp.put(row, 4, f"#{number}", S_STRONG)
+        exp.put(row, x + 1, f"Pull request number {i + 1:02d}", S_FG)
+        row2: list[tuple[str, Style] | tuple[str, Style, str]] = [("twill", S_MUTED), ("  ", S_FG)]
+        if is_draft:
+            row2.extend([("Draft", S_WARNING), ("  ", S_FG)])
+        row2.extend(
+            [
+                ("CI 4/4", S_SUCCESS_B),
+                ("  ", S_FG),
+                (f"{i + 1} min", S_MUTED),
+                ("  ", S_FG),
+                (" ui ", L_UI),
+            ]
+        )
+        exp.put_runs(row + 1, 4, row2)
+        row += 3
+    assert row == 39
+    exp.put(39, 2, "Showing the 30 most recently updated of 35.", S_MUTED)
+
+
 def test_screen_30_prs_scrolled_to_end():
     grid_n, frame_n = render_state("LIST-30-END", cols=48, rows=40)
+    exp_n = ExpectedScreen(48, 40)
+    exp_n.header_home(age="2 min ago", action="Refresh", wide=False)
+    _fill_list_30_end_column(exp_n, width=48)
+    exp_n.assert_matches(grid_n)
     assert_narrow_targets_valid(grid_n.targets, regions=frame_n.regions)
-    # Verify complete visible tail: PRs #282..#271 plus the 30-of-35 cap message.
-    assert grid_n.cells[36][0].char == "▌" and grid_n.cells[36][0].style == S_ACCENT
-    assert grid_n.cells[37][0].char == "▌" and grid_n.cells[37][0].style == S_ACCENT
-    assert "#271 Pull request number 30" in grid_n.plain_rows()[36]
-    assert grid_n.plain_rows()[39].strip() == "Showing the 30 most recently updated of 35."
-    assert grid_n.cells[39][2].style == S_MUTED
 
     grid_w, _ = render_state("LIST-30-END", cols=120, rows=40)
-    assert "Showing the 30 most recently updated of 35." in grid_w.plain_rows()[39][:60]
+    exp_w = ExpectedScreen(120, 40)
+    exp_w.header_home(age="updated 2 min ago", action="Refresh", wide=True)
+    _fill_list_30_end_column(exp_w, width=60)
+    for r in range(4, 40):
+        exp_w.put(r, 59, "│", S_MUTED)
+    url_271 = "https://github.com/acme/twill/pull/271"
+    exp_w.heading(4, 60, 60, "twill #271")
+    exp_w.put(5, 62, "Pull request number 30", S_STRONG)
+    exp_w.put_runs(6, 62, [("Open", S_SUCCESS_B), (" · avery · 30 min", S_MUTED)])
+    exp_w.put_runs(
+        7,
+        62,
+        [("feat/pr-30 → main", S_BRANCH), ("  ", S_FG), ("+39", S_SUCCESS_B), (" ", S_FG), ("\u22122", S_DANGER)],
+    )
+    exp_w.put(8, 62, " ui ", L_UI)
+    exp_w.put(10, 62, "✓ Checks green", S_SUCCESS_B)
+    exp_w.put(11, 62, "▅" * 56, S_SUCCESS)
+    exp_w.put(12, 62, "4 passed", S_FG)
+    exp_w.open_button(14, 62, url_271)
+    exp_w.put(18, 62, "Body text.", S_FG)
+    exp_w.assert_matches(grid_w)
 
 
 def test_screen_detail_compact_36_and_47_cols():
-    for state_name, expected_cols in (("DETAIL-COMPACT-36", 36), ("DETAIL-COMPACT-47", 47)):
-        grid, _ = render_state(state_name)
-        assert grid.cols == expected_cols
-        assert_narrow_targets_valid(grid.targets)
-        rows = grid.plain_rows()
-        joined = "\n".join(rows)
-        for token in (
-            "Open",
-            "2 min",
-            "+1234",
-            "\u2212567",
-            "fix",
-            "ui",
-            "tests",
-            "docs",
-            "build",
-            "security",
-            "+2",
-            "Open on GitHub",
-        ):
-            assert token in joined, f"{token!r} missing at {expected_cols} cols"
-        if expected_cols == 47:
-            assert "a" * 39 in joined
-        else:
-            assert "a" * 31 + "…" in joined
-            assert "Open" in rows[6]
-            assert "2 min" in rows[8]
+    grid_36, _ = render_state("DETAIL-COMPACT-36")
+    exp_36 = ExpectedScreen(36, 40)
+    exp_36.header_detail("reed #284")
+    exp_36.put(4, 2, "Restore the cursor after a split", S_STRONG)
+    exp_36.put(5, 2, "pane closes", S_STRONG)
+    exp_36.put(6, 2, "Open", S_SUCCESS_B)
+    exp_36.put(7, 2, "a" * 31 + "…", S_MUTED)
+    exp_36.put(8, 2, "2 min", S_MUTED)
+    exp_36.put(9, 2, "feature/very-long-branch-name-f…", S_BRANCH)
+    exp_36.put(10, 2, "→ release/v2026-mainline-integr…", S_BRANCH)
+    exp_36.put_runs(11, 2, [("+1234", S_SUCCESS_B), (" ", S_FG), ("\u2212567", S_DANGER)])
+    exp_36.put_runs(
+        12,
+        2,
+        [
+            (" fix ", L_FIX),
+            (" ", S_FG),
+            (" ui ", L_UI),
+            (" ", S_FG),
+            (" tests ", L_TESTS),
+            (" ", S_FG),
+            (" docs ", L_DOCS),
+        ],
+    )
+    exp_36.put_runs(
+        13, 2, [(" build ", L_BUILD), (" ", S_FG), (" security ", L_SECURITY), (" ", S_FG), ("+2", S_MUTED)]
+    )
+    exp_36.put(15, 2, "✗ Checks failed", S_DANGER_B)
+    exp_36.put_runs(16, 2, [("▅" * 21, S_SUCCESS), ("▅" * 4, S_DANGER), ("▅" * 4, S_WARNING), ("▁" * 3, S_MUTED)])
+    exp_36.put(17, 2, "6 passed · 1 failed · 1 pending", S_FG)
+    exp_36.put(18, 2, "1 skipped", S_FG)
+    exp_36.put_runs(19, 2, [("✗", S_DANGER_B), (" test / split panes", S_FG)])
+    exp_36.put_runs(20, 2, [("●", S_WARNING_B), (" build / macOS", S_FG)])
+    exp_36.open_button(22, 2, URL_284)
+    exp_36.put(26, 2, "What changed", S_ACCENT_B)
+    exp_36.put(28, 2, "Closing a split used to send the", S_FG)
+    exp_36.put(29, 2, "cursor to", S_FG)
+    exp_36.put(30, 2, "the first line. Now the", S_FG)
+    exp_36.put_runs(31, 2, [("surviving", S_ITALIC), (" pane", S_FG)])
+    exp_36.put_runs(32, 2, [("keeps its ", S_FG), ("last cursor position", S_STRONG), (".", S_FG)])
+    exp_36.put(34, 2, "How to test", S_ACCENT_B)
+    exp_36.put(36, 2, "1. Open a file and jump to line", S_FG)
+    exp_36.put(37, 5, "24.", S_FG)
+    exp_36.put_runs(38, 2, [("2. Run ", S_FG), (":split", S_CODE), (" and close the new", S_FG)])
+    exp_36.put(39, 5, "pane.", S_FG)
+    exp_36.assert_matches(grid_36)
+    assert_narrow_targets_valid(grid_36.targets)
+
+    grid_47, _ = render_state("DETAIL-COMPACT-47")
+    exp_47 = ExpectedScreen(47, 40)
+    exp_47.header_detail("reed #284")
+    exp_47.put(4, 2, "Restore the cursor after a split pane", S_STRONG)
+    exp_47.put(5, 2, "closes", S_STRONG)
+    exp_47.put(6, 2, "Open", S_SUCCESS_B)
+    exp_47.put(7, 2, "a" * 39, S_MUTED)
+    exp_47.put(8, 2, "2 min", S_MUTED)
+    exp_47.put(9, 2, "feature/very-long-branch-name-for-cursor-r…", S_BRANCH)
+    exp_47.put(10, 2, "→ release/v2026-mainline-integration", S_BRANCH)
+    exp_47.put_runs(11, 2, [("+1234", S_SUCCESS_B), (" ", S_FG), ("\u2212567", S_DANGER)])
+    exp_47.put_runs(
+        12,
+        2,
+        [
+            (" fix ", L_FIX),
+            (" ", S_FG),
+            (" ui ", L_UI),
+            (" ", S_FG),
+            (" tests ", L_TESTS),
+            (" ", S_FG),
+            (" docs ", L_DOCS),
+            (" ", S_FG),
+            (" build ", L_BUILD),
+        ],
+    )
+    exp_47.put_runs(13, 2, [(" security ", L_SECURITY), (" ", S_FG), ("+2", S_MUTED)])
+    exp_47.put(15, 2, "✗ Checks failed", S_DANGER_B)
+    exp_47.put_runs(16, 2, [("▅" * 29, S_SUCCESS), ("▅" * 5, S_DANGER), ("▅" * 5, S_WARNING), ("▁" * 4, S_MUTED)])
+    exp_47.put(17, 2, "6 passed · 1 failed · 1 pending · 1 skipped", S_FG)
+    exp_47.put_runs(18, 2, [("✗", S_DANGER_B), (" test / split panes", S_FG)])
+    exp_47.put_runs(19, 2, [("●", S_WARNING_B), (" build / macOS", S_FG)])
+    exp_47.open_button(21, 2, URL_284)
+    exp_47.put(25, 2, "What changed", S_ACCENT_B)
+    exp_47.put(27, 2, "Closing a split used to send the cursor to", S_FG)
+    exp_47.put_runs(28, 2, [("the first line. Now the ", S_FG), ("surviving", S_ITALIC), (" pane", S_FG)])
+    exp_47.put_runs(29, 2, [("keeps its ", S_FG), ("last cursor position", S_STRONG), (".", S_FG)])
+    exp_47.put(31, 2, "How to test", S_ACCENT_B)
+    exp_47.put(33, 2, "1. Open a file and jump to line 24.", S_FG)
+    exp_47.put_runs(34, 2, [("2. Run ", S_FG), (":split", S_CODE), (" and close the new pane.", S_FG)])
+    exp_47.put(35, 2, "3. Check that the cursor stays on line 24.", S_FG)
+    exp_47.put(37, 2, "│ Also try a file with folded lines.", S_MUTED)
+    exp_47.put(39, 2, "Coverage", S_ACCENT_B)
+    exp_47.assert_matches(grid_47)
+    assert_narrow_targets_valid(grid_47.targets)
 
 
 def test_kit_rules_p2_screens():

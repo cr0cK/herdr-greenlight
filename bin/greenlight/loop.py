@@ -60,6 +60,7 @@ class LoopContext:
         self._running = True
         self._exit_code = 0
         self._dirty = True
+        self._layout_stale = True
 
     def quit(self, exit_code: int = 0) -> None:
         self._running = False
@@ -67,8 +68,12 @@ class LoopContext:
 
     def invalidate(self) -> None:
         self._dirty = True
+        self._layout_stale = True
 
     def region_at(self, row: int, col: int) -> ViewportRegion | None:
+        region = self.frame.region_at(row, col)
+        if region is not None:
+            return region
         if self._grid is None:
             return None
         return self._grid.region_at(row, col)
@@ -152,6 +157,14 @@ def run_loop(
                 ctx = LoopContext(term, cols, rows)
                 app.on_start(ctx)
 
+                def _sync_grid() -> Grid:
+                    grid = Grid(ctx.cols, ctx.rows)
+                    page = app.view(ctx)
+                    ctx.frame = page.render(grid)
+                    ctx._grid = grid
+                    ctx._layout_stale = False
+                    return grid
+
                 while ctx._running:
                     if term.stop_signal is not None:
                         ctx.quit(128 + term.stop_signal)
@@ -162,10 +175,12 @@ def run_loop(
                         if (new_cols, new_rows) != (ctx.cols, ctx.rows):
                             ctx.cols, ctx.rows = new_cols, new_rows
                             ctx._dirty = True
+                            ctx._layout_stale = True
                             app.on_event(ResizeEvent(cols=new_cols, rows=new_rows), ctx)
 
                     for result in ctx._pop_task_results():
                         ctx._dirty = True
+                        ctx._layout_stale = True
                         app.on_event(result, ctx)
                         if not ctx._running:
                             break
@@ -175,6 +190,7 @@ def run_loop(
                     now = time.monotonic()
                     for timer_event in ctx._pop_expired_timers(now):
                         ctx._dirty = True
+                        ctx._layout_stale = True
                         app.on_event(timer_event, ctx)
                         if not ctx._running:
                             break
@@ -183,6 +199,7 @@ def run_loop(
 
                     for esc_event in parser.flush_expired(now):
                         ctx._dirty = True
+                        ctx._layout_stale = True
                         app.on_event(esc_event, ctx)
                         if not ctx._running:
                             break
@@ -191,10 +208,7 @@ def run_loop(
 
                     if ctx._dirty:
                         ctx._dirty = False
-                        grid = Grid(ctx.cols, ctx.rows)
-                        page = app.view(ctx)
-                        ctx.frame = page.render(grid)
-                        ctx._grid = grid
+                        grid = _sync_grid() if (ctx._layout_stale or ctx._grid is None) else ctx._grid
                         diff = grid.render_diff(prev_grid, no_color=term.no_color)
                         if diff:
                             term.write(diff)
@@ -215,13 +229,23 @@ def run_loop(
                             now = time.monotonic()
                             for parsed in parser.feed(raw, now):
                                 if isinstance(parsed, MouseEvent) and parsed.kind in ("press", "release"):
+                                    if ctx._layout_stale or ctx._grid is None:
+                                        _sync_grid()
                                     hit = ctx._grid.target_at(parsed.row, parsed.col) if ctx._grid is not None else None
                                     target_ev = tracker.handle_mouse(parsed, hit)
                                     if target_ev is not None:
                                         ctx._dirty = True
+                                        ctx._layout_stale = True
                                         app.on_event(target_ev, ctx)
                                 else:
+                                    if (
+                                        isinstance(parsed, MouseEvent)
+                                        and parsed.kind in ("wheel_up", "wheel_down")
+                                        and ctx._layout_stale
+                                    ):
+                                        ctx.frame = app.view(ctx).measure_frame(ctx.cols, ctx.rows)
                                     ctx._dirty = True
+                                    ctx._layout_stale = True
                                     app.on_event(parsed, ctx)
                                 if not ctx._running:
                                     break
@@ -232,8 +256,10 @@ def run_loop(
         finally:
             # Run application cleanup before printing a traceback or waiting for a key, and before a
             # second signal can end the process with its children still running.
-            _stop_once()
-            term.restore_signals()
+            try:
+                _stop_once()
+            finally:
+                term.restore_signals()
     except TerminalClosed:
         return 0 if term.stop_signal is None else 128 + term.stop_signal
     except Exception:

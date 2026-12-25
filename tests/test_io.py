@@ -11,16 +11,16 @@ import threading
 import time
 from pathlib import Path
 
-from greenlight.app import MonitorApp, _FetchPayload
+from greenlight.app import MonitorApp, _CachePayload, _FetchPayload
 from greenlight.browser import open_url
 from greenlight.config import Config, ConfigResult
-from greenlight.events import KeyEvent, ResizeEvent, TaskResult
+from greenlight.events import KeyEvent, MouseEvent, ResizeEvent, TargetEvent, TaskResult
 from greenlight.gh import FetchResult, active_gh_user, fetch_pull_requests
 from greenlight.loop import LoopContext
 from greenlight.process import ProcessTracker
 from greenlight.prs import CheckSummary, PrSnapshot, PullRequest
 from greenlight.store import SnapshotWriter, load_pr_snapshot, save_pr_snapshot
-from greenlight.ui import Grid
+from greenlight.ui import Grid, HitTarget
 from screen_dump import MOCK_NOW, sample_snapshot
 
 
@@ -428,32 +428,37 @@ def test_process_tracker_stop_all_waits_for_in_flight_spawn_no_orphan(monkeypatc
                 proc.wait(timeout=1.0)
 
 
-def test_process_tracker_never_holds_lock_during_termination():
-    # a second run() call must not block for the kill_grace_s termination window.
+def test_process_tracker_never_holds_lock_during_termination(tmp_path: Path):
+    # A second run() call must not block for the kill_grace_s termination window.
     tracker = ProcessTracker(kill_grace_s=1.5)
-    started = threading.Event()
-    real_popen = subprocess.Popen
+    ready_file = tmp_path / "child-ready"
+    ready_tmp = tmp_path / "child-ready.tmp"
 
     def _run_ignorer() -> None:
-        tracker.run(
-            [
-                sys.executable,
-                "-c",
-                "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)",
-            ],
-            timeout=10.0,
+        script = (
+            "import os, signal, time; "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            f"open({str(ready_tmp)!r}, 'w').write('ok'); "
+            f"os.replace({str(ready_tmp)!r}, {str(ready_file)!r}); "
+            "time.sleep(60)"
         )
+        tracker.run([sys.executable, "-c", script], timeout=10.0)
 
-    # Start a child that ignores SIGTERM; wait until it is registered in tracker._active.
+    # Wait until the child has installed its SIGTERM-ignore handler and signaled readiness.
     worker = threading.Thread(target=_run_ignorer, daemon=True)
     worker.start()
-    deadline = time.monotonic() + 2.0
-    while not tracker._active and time.monotonic() < deadline:
-        time.sleep(0.005)
-    assert tracker._active
-    started.set()
+    deadline = time.monotonic() + 5.0
+    while (not ready_file.is_file() or not tracker._active) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert ready_file.is_file() and tracker._active
 
-    stopper = threading.Thread(target=tracker.stop_all, daemon=True)
+    stop_done = threading.Event()
+
+    def _do_stop() -> None:
+        tracker.stop_all()
+        stop_done.set()
+
+    stopper = threading.Thread(target=_do_stop, daemon=True)
     stopper.start()
     deadline = time.monotonic() + 2.0
     while not tracker._stopped and time.monotonic() < deadline:
@@ -464,23 +469,76 @@ def test_process_tracker_never_holds_lock_during_termination():
     res = tracker.run([sys.executable, "-c", "pass"], timeout=1.0)
     elapsed = time.monotonic() - t0
     assert res.cancelled is True
-    assert elapsed < 0.75, f"run() blocked for {elapsed:.3f}s while stop_all was terminating"
-    stopper.join(timeout=3.0)
-    worker.join(timeout=3.0)
-    assert real_popen is subprocess.Popen
+    assert not stop_done.is_set(), "termination finished before grace period; test did not exercise lock contention"
+    assert elapsed < 0.3, f"run() blocked for {elapsed:.3f}s while stop_all was terminating"
+    assert stop_done.wait(timeout=4.0)
+    stopper.join(timeout=4.0)
+    worker.join(timeout=4.0)
 
 
 def test_store_malformed_cache_file_returns_none(tmp_path: Path):
-    # Malformed prs.json on disk (checks.status=[]) counts as absent.
+    # Malformed prs.json on disk (unhashable status, lone surrogate, unsupported timestamp, bad JSON) counts as absent.
     state_dir = tmp_path / "state"
     assert save_pr_snapshot(state_dir, sample_snapshot()) is True
-    data = json.loads((state_dir / "prs.json").read_text(encoding="utf-8"))
-    data["prs"][0]["checks"]["status"] = []
-    (state_dir / "prs.json").write_text(json.dumps(data), encoding="utf-8")
-    assert load_pr_snapshot(state_dir, author="@me", exclude=(), active_login="avery") is None
+    base = json.loads((state_dir / "prs.json").read_text(encoding="utf-8"))
+
+    for mutate in (
+        lambda d: d["prs"][0]["checks"].__setitem__("status", []),
+        lambda d: d["prs"][0].__setitem__("title", "\ud800"),
+        lambda d: d["prs"][0].__setitem__("updated_at", "0001-01-01T00:00:00Z"),
+    ):
+        corrupt = json.loads(json.dumps(base))
+        mutate(corrupt)
+        (state_dir / "prs.json").write_text(json.dumps(corrupt), encoding="utf-8")
+        assert load_pr_snapshot(state_dir, author="@me", exclude=(), active_login="avery") is None
 
     (state_dir / "prs.json").write_text("{corrupt", encoding="utf-8")
     assert load_pr_snapshot(state_dir, author="@me", exclude=(), active_login="avery") is None
+
+
+def test_snapshot_writer_close_timeout_cleans_up_temp_file_after_creation(tmp_path: Path, monkeypatch):
+    # A write stalled in fsync() after creating its temp file must never leave a .tmp file after close() times out.
+    import greenlight.store as store_mod
+
+    state_dir = tmp_path / "state"
+    snap_old = sample_snapshot(fetched_ago_s=300)
+    snap_new = sample_snapshot(fetched_ago_s=10)
+    assert save_pr_snapshot(state_dir, snap_old) is True
+
+    in_fsync = threading.Event()
+    release_fsync = threading.Event()
+    real_fsync = os.fsync
+
+    def _blocking_fsync(fd: int) -> None:
+        in_fsync.set()
+        release_fsync.wait(timeout=5.0)
+        real_fsync(fd)
+
+    monkeypatch.setattr(store_mod.os, "fsync", _blocking_fsync)
+    writer = SnapshotWriter(state_dir, close_timeout_s=0.05)
+    try:
+        writer.schedule(snap_new)
+        assert in_fsync.wait(timeout=2.0)
+        # Confirm the private temp file exists while the write is stalled in fsync().
+        assert len(list(state_dir.glob(".prs.json.*.tmp"))) == 1
+
+        t0 = time.monotonic()
+        writer.close()
+        elapsed = time.monotonic() - t0
+        assert elapsed < 0.5, f"close() exceeded its timeout ({elapsed:.3f}s)"
+        # Even before the stalled thread wakes up (simulating interpreter exit), no temp file remains.
+        assert list(state_dir.glob(".prs.json.*.tmp")) == []
+        loaded = load_pr_snapshot(state_dir, author="@me", exclude=(), active_login="avery")
+        assert loaded is not None and loaded.fetched_at == snap_old.fetched_at
+    finally:
+        release_fsync.set()
+
+    if writer._thread is not None:
+        writer._thread.join(timeout=2.0)
+    # Once the stalled thread wakes and unwinds, the aborted write still leaves no temp file and preserves snap_old.
+    assert list(state_dir.glob(".prs.json.*.tmp")) == []
+    loaded_after = load_pr_snapshot(state_dir, author="@me", exclude=(), active_login="avery")
+    assert loaded_after is not None and loaded_after.fetched_at == snap_old.fetched_at
 
 
 def test_snapshot_writer_async_coalescing_last_write_wins_and_close(tmp_path: Path):
@@ -813,8 +871,6 @@ def test_app_on_start_never_blocks_on_active_gh_user_and_live_answer_wins(tmp_pa
     assert len(app._ordered_prs) == 1
 
     # Deliver late cache payload -> ignored because live answer already loaded!
-    from greenlight.app import _CachePayload
-
     app.on_event(
         TaskResult(
             key=cache_key,
@@ -824,6 +880,177 @@ def test_app_on_start_never_blocks_on_active_gh_user_and_live_answer_wins(tmp_pa
     )
     assert len(app._ordered_prs) == 1
     app.on_stop()
+
+
+def test_app_on_start_defers_cache_existence_check_and_ignores_fs_errors(tmp_path: Path, monkeypatch):
+    # on_start must not touch the state directory synchronously, and filesystem errors count as an absent cache.
+    state_dir = tmp_path / "state"
+    calls: list[Path] = []
+
+    def _failing_is_file(path: Path) -> bool:
+        calls.append(path)
+        raise PermissionError("state dir unreadable")
+
+    monkeypatch.setattr(Path, "is_file", _failing_is_file)
+    app = MonitorApp(env={"HERDR_PLUGIN_STATE_DIR": str(state_dir)}, now_fn=lambda: MOCK_NOW, auto_fetch=False)
+    ctx = _RecordingCtx(48, 40)
+    app.on_start(ctx)
+    assert calls == [], "on_start performed a synchronous Path.is_file() check"
+    cache_tasks = [(k, fn) for k, fn in ctx.submitted if k.startswith("load_cache:")]
+    assert len(cache_tasks) == 1
+
+    cache_key, cache_fn = cache_tasks[0]
+    payload = cache_fn()  # type: ignore[operator]
+    assert isinstance(payload, _CachePayload) and payload.snapshot is None
+    assert len(calls) == 1
+    app.on_event(TaskResult(key=cache_key, value=payload), ctx)
+    assert app._ordered_prs == []
+    app.on_stop()
+
+
+def test_app_events_act_on_latest_state_without_intervening_render():
+    # Wheel and key events resolve against the state left by preceding events without requiring a repaint.
+    snap = sample_snapshot()
+
+    # 1. Narrow 48x14: Enter opens detail, immediate wheel_down at (6, 8) scrolls detail by 1 row.
+    app_n = MonitorApp(env={}, now_fn=lambda: MOCK_NOW, initial_snapshot=snap, auto_fetch=False)
+    ctx_n = _RecordingCtx(48, 14)
+    app_n.on_start(ctx_n)
+    grid_n = Grid(48, 14)
+    ctx_n.frame = app_n.view(ctx_n).render(grid_n)
+    ctx_n._grid = grid_n
+    app_n.on_event(KeyEvent("enter"), ctx_n)
+    app_n.on_event(MouseEvent("wheel_down", row=6, col=8, button=0), ctx_n)
+    assert app_n._narrow_page == "detail"
+    assert app_n._detail_scroll.offset == 1
+
+    # 2. Narrow 48x14: tap select_pr opens detail, immediate wheel_down at (6, 8) scrolls detail by 1 row.
+    app_nt = MonitorApp(env={}, now_fn=lambda: MOCK_NOW, initial_snapshot=snap, auto_fetch=False)
+    ctx_nt = _RecordingCtx(48, 14)
+    app_nt.on_start(ctx_nt)
+    grid_nt = Grid(48, 14)
+    ctx_nt.frame = app_nt.view(ctx_nt).render(grid_nt)
+    ctx_nt._grid = grid_nt
+    pr_target = HitTarget("pr:avery/reed#284", 5, 0, 3, 48, "select_pr", "avery/reed#284")
+    app_nt.on_event(TargetEvent(pr_target, row=6, col=8), ctx_nt)
+    app_nt.on_event(MouseEvent("wheel_down", row=6, col=8, button=0), ctx_nt)
+    assert app_nt._narrow_page == "detail"
+    assert app_nt._detail_scroll.offset == 1
+
+    # 3. Wide 120x30: Down from a short PR to a long PR followed by wheel_down over detail scrolls by 1 row.
+    short_pr = PullRequest(
+        owner="avery",
+        repo="reed",
+        number=10,
+        title="Short PR",
+        url="https://github.com/avery/reed/pull/10",
+        is_draft=False,
+        updated_at="2026-12-24T11:59:00Z",
+        author="avery",
+        head_ref="short",
+        base_ref="main",
+        additions=1,
+        deletions=0,
+        labels=(),
+        total_labels=0,
+        checks=CheckSummary("none"),
+        body="One short line.",
+    )
+    long_pr = PullRequest(
+        owner="avery",
+        repo="reed",
+        number=11,
+        title="Long PR",
+        url="https://github.com/avery/reed/pull/11",
+        is_draft=False,
+        updated_at="2026-12-24T11:58:00Z",
+        author="avery",
+        head_ref="long",
+        base_ref="main",
+        additions=50,
+        deletions=10,
+        labels=(),
+        total_labels=0,
+        checks=CheckSummary("none"),
+        body="\n\n".join(f"Paragraph line {i} with enough text to scroll." for i in range(40)),
+    )
+    two_snap = PrSnapshot(
+        viewer_login="avery",
+        author="@me",
+        exclude=(),
+        fetched_at=MOCK_NOW,
+        total_count=2,
+        prs=(short_pr, long_pr),
+    )
+    app_w = MonitorApp(env={}, now_fn=lambda: MOCK_NOW, initial_snapshot=two_snap, auto_fetch=False)
+    ctx_w = _RecordingCtx(120, 30)
+    app_w.on_start(ctx_w)
+    grid_w = Grid(120, 30)
+    ctx_w.frame = app_w.view(ctx_w).render(grid_w)
+    ctx_w._grid = grid_w
+    assert app_w._selected_id == "avery/reed#10"
+    app_w.on_event(KeyEvent("down"), ctx_w)
+    app_w.on_event(MouseEvent("wheel_down", row=10, col=80, button=0), ctx_w)
+    assert app_w._selected_id == "avery/reed#11"
+    assert app_w._detail_scroll.offset == 1
+
+
+def test_app_detail_scroll_survives_resizes_while_list_focused_and_resets_when_reopened():
+    # Scrolling the right column while list has focus survives wide -> narrow -> too_small -> wide resizes,
+    # and resets when another PR is selected or detail is explicitly reopened from the narrow list.
+    snap = sample_snapshot()
+    app = MonitorApp(env={}, now_fn=lambda: MOCK_NOW, initial_snapshot=snap, auto_fetch=False)
+    ctx = _RecordingCtx(120, 14)
+    app.on_start(ctx)
+    g0 = Grid(120, 14)
+    ctx.frame = app.view(ctx).render(g0)
+    ctx._grid = g0
+    assert app._wide_focus == "list"
+
+    for _ in range(8):
+        app.on_event(MouseEvent("wheel_down", row=6, col=80, button=0), ctx)
+    g_scrolled = Grid(120, 14)
+    ctx.frame = app.view(ctx).render(g_scrolled)
+    assert app._detail_scroll.offset == 8
+    first_detail_row = g_scrolled.plain_rows()[4][60:]
+
+    # Resize wide -> narrow (list keeps focus, detail temporarily hidden) -> too_small -> narrow -> wide.
+    for cols, rows in ((48, 14), (30, 8), (48, 14), (120, 14)):
+        ctx.cols, ctx.rows = cols, rows
+        app.on_event(ResizeEvent(cols, rows), ctx)
+        g_step = Grid(cols, rows)
+        ctx.frame = app.view(ctx).render(g_step)
+
+    assert app._selected_id == "avery/reed#284"
+    assert app._detail_scroll.offset == 8
+    assert g_step.plain_rows()[4][60:] == first_detail_row
+
+    # Opening detail again from the narrow list resets the reading position to 0.
+    ctx.cols, ctx.rows = 48, 14
+    app.on_event(ResizeEvent(48, 14), ctx)
+    ctx.frame = app.view(ctx).render(Grid(48, 14))
+    app.on_event(KeyEvent("enter"), ctx)
+    ctx.frame = app.view(ctx).render(Grid(48, 14))
+    assert app._narrow_page == "detail"
+    assert app._detail_scroll.offset == 0
+
+    # Selecting another PR while narrow home is shown also resets the reading position when widened again.
+    app.on_event(KeyEvent("left"), ctx)
+    ctx.cols, ctx.rows = 120, 14
+    app.on_event(ResizeEvent(120, 14), ctx)
+    ctx.frame = app.view(ctx).render(Grid(120, 14))
+    for _ in range(8):
+        app.on_event(MouseEvent("wheel_down", row=6, col=80, button=0), ctx)
+    assert app._detail_scroll.offset == 8
+    ctx.cols, ctx.rows = 48, 14
+    app.on_event(ResizeEvent(48, 14), ctx)
+    ctx.frame = app.view(ctx).render(Grid(48, 14))
+    app.on_event(KeyEvent("down"), ctx)
+    ctx.cols, ctx.rows = 120, 14
+    app.on_event(ResizeEvent(120, 14), ctx)
+    ctx.frame = app.view(ctx).render(Grid(120, 14))
+    assert app._selected_id == "avery/reed#281"
+    assert app._detail_scroll.offset == 0
 
 
 def test_monitor_app_has_no_test_only_static_items_mode():

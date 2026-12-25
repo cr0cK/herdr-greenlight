@@ -17,6 +17,44 @@ from greenlight.prs import PrSnapshot, snapshot_from_dict, snapshot_to_dict
 PRS_FILENAME = "prs.json"
 DEFAULT_CLOSE_TIMEOUT_S = 5.0
 
+_ACTIVE_GUARD = threading.local()
+
+
+class _WriteGuard:
+    """Coordinate temp-file tracking, timeout cancellation, and cleanup across threads."""
+
+    def __init__(self, lock: threading.Condition) -> None:
+        self._lock = lock
+        self._aborted = False
+        self._active_tmp: Path | None = None
+
+    def is_aborted(self) -> bool:
+        with self._lock:
+            return self._aborted
+
+    def register_tmp(self, tmp_path: Path) -> bool:
+        with self._lock:
+            if self._aborted:
+                return False
+            self._active_tmp = tmp_path
+            return True
+
+    def can_commit(self, tmp_path: Path) -> bool:
+        with self._lock:
+            return not self._aborted and self._active_tmp == tmp_path
+
+    def clear_tmp(self, tmp_path: Path) -> None:
+        with self._lock:
+            if self._active_tmp == tmp_path:
+                self._active_tmp = None
+
+    def abort_and_take_tmp(self) -> Path | None:
+        with self._lock:
+            self._aborted = True
+            tmp_path = self._active_tmp
+            self._active_tmp = None
+            return tmp_path
+
 
 def state_dir_from_env(env: Mapping[str, str] | None = None) -> Path | None:
     """Return HERDR_PLUGIN_STATE_DIR as a Path, or None when unset."""
@@ -38,24 +76,45 @@ def read_json_file(path: Path) -> Any | None:
 
 def write_private_json(path: Path, data: Any) -> bool:
     """Atomically write JSON to `path` with mode 0o600 (readable by owner alone)."""
+    guard: _WriteGuard | None = getattr(_ACTIVE_GUARD, "guard", None)
     tmp_path: Path | None = None
     try:
+        if guard is not None and guard.is_aborted():
+            return False
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with contextlib.suppress(OSError):
             os.chmod(path.parent, 0o700)
         encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if guard is not None and guard.is_aborted():
+            return False
         fd, raw_tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
         tmp_path = Path(raw_tmp)
+        if guard is not None and not guard.register_tmp(tmp_path):
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            tmp_path = None
+            return False
         try:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(encoded)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.chmod(tmp_path, 0o600)
+            if guard is not None and not guard.can_commit(tmp_path):
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink()
+                tmp_path = None
+                return False
             os.replace(tmp_path, path)
+            if guard is not None:
+                guard.clear_tmp(tmp_path)
             tmp_path = None
             return True
         except BaseException:
+            if guard is not None and tmp_path is not None:
+                guard.clear_tmp(tmp_path)
             if tmp_path is not None:
                 with contextlib.suppress(OSError):
                     tmp_path.unlink()
@@ -131,6 +190,7 @@ class SnapshotWriter:
         self._writer = writer
         self._close_timeout_s = close_timeout_s
         self._cond = threading.Condition()
+        self._guard = _WriteGuard(self._cond)
         self._pending: PrSnapshot | None = None
         self._in_flight = False
         self._closed = False
@@ -175,24 +235,36 @@ class SnapshotWriter:
             thread = self._thread
         if thread is not None:
             thread.join(timeout=max(0.0, wait_s))
+            if thread.is_alive():
+                with self._cond:
+                    self._pending = None
+                    self._cond.notify_all()
+                tmp_path = self._guard.abort_and_take_tmp()
+                if tmp_path is not None:
+                    with contextlib.suppress(OSError):
+                        tmp_path.unlink()
 
     def _run(self) -> None:
-        while True:
-            with self._cond:
-                while self._pending is None and not self._closed:
-                    self._cond.wait()
-                if self._pending is None and self._closed:
-                    return
-                snapshot = self._pending
-                self._pending = None
-                self._in_flight = True
-
-            try:
-                fn = save_pr_snapshot if self._writer is None else self._writer
-                fn(self._state_dir, snapshot)
-            except Exception:
-                pass
-            finally:
+        _ACTIVE_GUARD.guard = self._guard
+        try:
+            while True:
                 with self._cond:
-                    self._in_flight = False
-                    self._cond.notify_all()
+                    while self._pending is None and not self._closed:
+                        self._cond.wait()
+                    if self._pending is None and self._closed:
+                        return
+                    snapshot = self._pending
+                    self._pending = None
+                    self._in_flight = True
+
+                try:
+                    fn = save_pr_snapshot if self._writer is None else self._writer
+                    fn(self._state_dir, snapshot)
+                except Exception:
+                    pass
+                finally:
+                    with self._cond:
+                        self._in_flight = False
+                        self._cond.notify_all()
+        finally:
+            _ACTIVE_GUARD.guard = None

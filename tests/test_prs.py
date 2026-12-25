@@ -368,6 +368,82 @@ def test_snapshot_from_dict_rejects_malformed_types_without_raising():
     assert snapshot_from_dict(bad_fetched) is None
 
 
+def test_snapshot_from_dict_rejects_unencodable_strings_and_unsupported_timestamps():
+    base = snapshot_to_dict(
+        PrSnapshot(
+            viewer_login="avery",
+            author="@me",
+            exclude=(),
+            fetched_at=1_700_000_000.0,
+            total_count=1,
+            prs=(
+                PullRequest(
+                    "avery",
+                    "reed",
+                    1,
+                    "Title",
+                    "https://github.com/avery/reed/pull/1",
+                    False,
+                    "2026-12-24T10:00:00Z",
+                    "avery",
+                    "h",
+                    "main",
+                    1,
+                    2,
+                    (),
+                    0,
+                    CheckSummary("passed", total=1, passed=1),
+                    "body",
+                ),
+            ),
+        )
+    )
+    assert snapshot_from_dict(base) is not None
+
+    # Lone UTF-16 surrogates round-trip through JSON but fail UTF-8 encoding during rendering.
+    surrogate_mutations = [
+        lambda d: d["prs"][0].__setitem__("title", "\ud800"),
+        lambda d: d["prs"][0].__setitem__("body", "bad \udfff text"),
+        lambda d: d["prs"][0].__setitem__("owner", "\ud800"),
+        lambda d: d["prs"][0].__setitem__("labels", [{"name": "\ud800", "swatch_hex": None}]),
+        lambda d: d["prs"][0]["checks"].__setitem__("failed_names", ["\ud800"]),
+        lambda d: d.__setitem__("viewer_login", "\ud800"),
+        lambda d: d.__setitem__("exclude", ["\ud800"]),
+    ]
+    for mutate in surrogate_mutations:
+        raw = json.loads(json.dumps(base))
+        mutate(raw)
+        round_tripped = json.loads(json.dumps(raw))
+        assert snapshot_from_dict(round_tripped) is None
+
+    # Out-of-range or unparsable timestamps must be rejected before rendering local dates.
+    for bad_updated in ("0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z", "not-a-timestamp"):
+        raw = json.loads(json.dumps(base))
+        raw["prs"][0]["updated_at"] = bad_updated
+        assert snapshot_from_dict(raw) is None
+        assert format_activity_age(bad_updated, 1_700_000_000.0) == ""
+
+    for bad_fetched in (-62_135_596_800.0, -1.0, 1e20):
+        raw = json.loads(json.dumps(base))
+        raw["fetched_at"] = bad_fetched
+        assert snapshot_from_dict(raw) is None
+
+    # GraphQL answers containing a lone surrogate are sanitized so rendering never raises.
+    gql = {
+        "data": {
+            "viewer": {"login": "avery"},
+            "search": {
+                "issueCount": 1,
+                "nodes": [_pr_node("avery", "reed", 9, title="bad \ud800 title", updated_at="0001-01-01T00:00:00Z")],
+            },
+        }
+    }
+    snap = parse_graphql_response(json.dumps(gql), author="@me", exclude=(), fetched_at=1_700_000_000.0)
+    assert snap is not None
+    snap.prs[0].title.encode("utf-8")
+    assert format_activity_age(snap.prs[0].updated_at, 1_700_000_000.0) == ""
+
+
 def test_failure_past_first_100_checks():
     green_nodes = [_check_run(f"job-{i}") for i in range(100)]
     res = summarize_checks(

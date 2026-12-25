@@ -47,6 +47,7 @@ from greenlight.ui import (
     Component,
     Description,
     FocusSide,
+    FrameInfo,
     Header,
     Heading,
     Label,
@@ -188,9 +189,8 @@ class MonitorApp:
             and self._state_dir is not None
             and not self._env.get("GH_TOKEN")
             and not self._env.get("GITHUB_TOKEN")
-            and (self._state_dir / PRS_FILENAME).is_file()
         ):
-            # Never hold the first frame for `gh config get user`: run it off the event loop (MON §8).
+            # Never hold the first frame for filesystem checks or `gh config get user` (MON §8).
             self._cache_token += 1
             cache_token = self._cache_token
             key = _filter_key(cfg)
@@ -200,6 +200,12 @@ class MonitorApp:
             env = self._env
 
             def _load_cache() -> _CachePayload:
+                try:
+                    has_cache = (state_dir / PRS_FILENAME).is_file()
+                except OSError:
+                    return _CachePayload(token=cache_token, filter_key=key, snapshot=None)
+                if not has_cache:
+                    return _CachePayload(token=cache_token, filter_key=key, snapshot=None)
                 login = active_gh_user(self.process_tracker, env=env)
                 kept = load_pr_snapshot(state_dir, author=author, exclude=exclude, active_login=login)
                 return _CachePayload(token=cache_token, filter_key=key, snapshot=kept)
@@ -411,9 +417,21 @@ class MonitorApp:
             return self._detail_scroll
         return None
 
-    def _ensure_frame(self, ctx: LoopContext, region_id: str) -> ViewportRegion | None:
-        region = ctx.frame.region(region_id)
-        if self._layout_dirty or region is None:
+    def _ensure_frame(self, ctx: LoopContext) -> FrameInfo:
+        expected_layout = layout_for(ctx.cols, ctx.rows)
+        if (
+            self._layout_dirty
+            or ctx.frame.layout != expected_layout
+            or (expected_layout != "too_small" and not ctx.frame.regions)
+        ):
+            ctx.frame = self.view(ctx).measure_frame(ctx.cols, ctx.rows)
+            self._layout_dirty = False
+        return ctx.frame
+
+    def _ensure_region(self, ctx: LoopContext, region_id: str) -> ViewportRegion | None:
+        frame = self._ensure_frame(ctx)
+        region = frame.region(region_id)
+        if region is None:
             ctx.frame = self.view(ctx).measure_frame(ctx.cols, ctx.rows)
             self._layout_dirty = False
             region = ctx.frame.region(region_id)
@@ -452,11 +470,11 @@ class MonitorApp:
         if changed:
             self._detail_pr = None
             self._detail_gone = False
-            self._sync_detail_scroll_owner(new_pr if layout == "wide" else None)
+            self._sync_detail_scroll_owner(new_pr)
+        self._layout_dirty = True
 
     def _handle_resize(self, cols: int, rows: int) -> None:
         new_layout = layout_for(cols, rows)
-        prev_layout = self._last_layout
         self._last_layout = new_layout
         self._layout_dirty = True
         if new_layout not in ("narrow", "wide"):
@@ -477,16 +495,14 @@ class MonitorApp:
                 self._narrow_page = "home"
                 self._detail_pr = None
                 self._detail_gone = False
-                self._sync_detail_scroll_owner(None)
         elif prev_non_small == "narrow" and new_layout == "wide":
             if self._narrow_page == "detail" and self._detail_pr is not None:
                 self._wide_focus = "detail"
                 self._sync_detail_scroll_owner(self._detail_pr)
             else:
                 self._wide_focus = "list"
-                if prev_layout == "narrow":
-                    self._detail_pr = None
-                    self._detail_gone = False
+                self._detail_pr = None
+                self._detail_gone = False
                 self._sync_detail_scroll_owner(self._shown_detail_pr())
 
     def on_event(self, event: Event, ctx: LoopContext) -> None:
@@ -511,12 +527,12 @@ class MonitorApp:
 
         if isinstance(event, MouseEvent):
             if event.kind in ("wheel_up", "wheel_down"):
-                region = ctx.region_at(event.row, event.col)
+                frame = self._ensure_frame(ctx)
+                region = frame.region_at(event.row, event.col)
                 if region is not None:
-                    live_region = self._ensure_frame(ctx, region.id)
                     state = self._scroll_for(region.id)
-                    if state is not None and live_region is not None:
-                        state.step(-1 if event.kind == "wheel_up" else 1, live_region)
+                    if state is not None:
+                        state.step(-1 if event.kind == "wheel_up" else 1, region)
             return
 
         if isinstance(event, TargetEvent):
@@ -598,6 +614,7 @@ class MonitorApp:
                 if self._detail_pr is None:
                     self._detail_pr = self._selected_pr()
                 self._sync_detail_scroll_owner(self._detail_pr)
+                self._layout_dirty = True
             elif side == "list":
                 self._leave_wide_detail()
             return
@@ -629,13 +646,10 @@ class MonitorApp:
 
     def _leave_wide_detail(self) -> None:
         self._wide_focus = "list"
-        if self._detail_gone:
-            self._detail_gone = False
-            self._detail_pr = None
-            self._layout_dirty = True
-        else:
-            self._detail_pr = None
+        self._detail_gone = False
+        self._detail_pr = None
         self._sync_detail_scroll_owner(self._shown_detail_pr())
+        self._layout_dirty = True
 
     def _handle_key(self, key: str, ctx: LoopContext) -> None:
         if key in ("q", "ctrl+c"):
@@ -671,7 +685,7 @@ class MonitorApp:
                 self._leave_wide_detail()
             return
 
-        region = self._ensure_frame(ctx, "detail")
+        region = self._ensure_region(ctx, "detail")
         if key == "up":
             self._detail_scroll.step(-1, region)
         elif key == "down":
@@ -689,9 +703,6 @@ class MonitorApp:
         if key == "esc":
             ctx.quit(0)
             return
-
-        region_id = "list" if layout == "wide" else "main"
-        region = self._ensure_frame(ctx, region_id)
 
         if key in ("enter", "right"):
             if layout == "narrow":
@@ -711,6 +722,9 @@ class MonitorApp:
                 self._sync_detail_scroll_owner(self._detail_pr)
                 self._layout_dirty = True
             return
+
+        region_id = "list" if layout == "wide" else "main"
+        region = self._ensure_region(ctx, region_id)
 
         if not self._ordered_prs:
             if key == "up":
