@@ -1,0 +1,21 @@
+id = "cr0ck.greenlight"
+name = "Greenlight"
+version = "0.0.0"
+description = "Your open pull requests and your coding agents' quotas in a herdr plugin, on the desktop and on the phone."
+min_herdr_version = "0.9.5"
+platforms = ["linux", "macos"]
+
+# Bound in config.toml: [[keys.command]] key = "prefix+alt+g" type = "plugin_action" command = "cr0ck.greenlight.open".
+[[actions]]
+id = "open"
+title = "Pull requests and agent quotas"
+contexts = ["workspace"]
+command = ["python3", "bin/gl.py", "open"]
+
+[[panes]]
+id = "monitor"
+title = "Greenlight"
+placement = "popup"
+width = "100%"
+height = "100%"
+command = ["python3", "bin/gl.py", "monitor"]

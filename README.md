@@ -1,8 +1,52 @@
 # herdr-greenlight
 
-Your open pull requests and your coding agents' quotas in a herdr plugin, on the desktop and on the phone.
+A [herdr](https://herdr.dev) plugin that shows your open pull requests with their CI
+status and your coding agents' quotas in one terminal screen, on the desktop and on the phone.
 
-## How changes land
+## Install
 
-Open a pull request with a Conventional Commits title. Once CI passes,
-squash merge it into main. Release-please prepares the next release.
+Requires **herdr 0.9.5+**, **Python 3.10+** reachable as `python3` (standard library only), on Linux
+or macOS. `gh` is used for pull requests, and each coding agent's CLI (`claude`, `codex`, `agy`) for
+its quota.
+
+Install the plugin:
+
+```sh
+herdr plugin install cr0cK/herdr-greenlight
+```
+
+## Key binding
+
+Add this binding to herdr's `config.toml`, then run `herdr server reload-config`:
+
+```toml
+[[keys.command]]
+key = "prefix+alt+g"
+type = "plugin_action"
+command = "cr0ck.greenlight.open"
+description = "Greenlight: pull requests and agent quotas"
+```
+
+Press `prefix+alt+g` to open the full-screen popup. Press `q`, `Esc`, or `Ctrl+C` to close it.
+
+## Phone
+
+[herdr-anywhere](https://github.com/cr0cK/herdr-anywhere) opens the `monitor` pane directly in a tab.
+The layout adapts to the screen width: single-column with large tap targets under 100 columns, two
+columns from 100 columns. Touch taps, drag-to-scroll (wheel events), and clickable OSC 8 links work
+without extra setup.
+
+## Development
+
+```sh
+git clone https://github.com/cr0cK/herdr-greenlight.git
+cd herdr-greenlight
+uv sync --locked
+pre-commit install --install-hooks
+herdr plugin link "$PWD"
+make check
+```
+
+`make check` runs `ruff check`, `ruff format --check`, the UI composition check
+(`scripts/check_ui.py`), and `pytest`. Open a pull request with a Conventional Commits title; once CI
+passes, squash merge it into `main` and release-please prepares the next release.

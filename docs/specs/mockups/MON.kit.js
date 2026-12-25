@@ -1,4 +1,4 @@
-// MON additions. The sign and its theme role always change together.
+// MON additions not built yet (MON-P2 pull requests, MON-P3 quotas, MON-P4 settings).
 (() => {
   const statuses = {
     failed: ['✗', 'danger', 'Checks failed'],
@@ -30,66 +30,13 @@
       'label-dark': '#10151d', 'label-light': '#ffffff',
     },
     components: {
-      'x-page': {
-        summary: 'Forty terminal rows with a fixed header',
-        attrs: { layout: ['narrow', 'wide'] },
-        css: `:host { width: calc(48 * var(--cell)); height: calc(40 * var(--row));
-          overflow: hidden; background: var(--bg); }
-          :host([layout="wide"]) { width: calc(120 * var(--cell)); }`,
-      },
-      'x-header': {
-        summary: 'Name, age and actions, or Back, a page title and the version',
-        attrs: { layout: ['narrow', 'wide'] },
-        props: ['age', 'repository', 'page', 'version'],
-        note: 'The last action keeps the width of its longest text, so the one before never moves.',
-        html: '<slot name="back"></slot><strong>{{repository}}{{page}}</strong><b>Greenlight</b><span>{{age}}</span>' +
-          '<slot></slot><em>{{version}}</em><div>' + '─'.repeat(120) + '</div>',
-        css: `:host { display: flex; align-items: center; margin-bottom: var(--row); height: calc(3 * var(--row));
-          position: relative; color: var(--strong); }
-          div { position: absolute; bottom: 0; width: 100%; pointer-events: none; ${line} color: var(--muted); }
-          b { padding-left: calc(2 * var(--cell)); color: var(--accent); } strong:not(:empty) { ${inset} }
-          span { flex: 1; padding-left: var(--cell); color: var(--muted); white-space: pre; }
-          :host([layout="wide"]) span { padding-left: calc(2 * var(--cell)); }
-          em:not(:empty) { ${inset} font-style: normal; color: var(--muted); }
-          ::slotted(:not([slot]):last-child) { width: calc(13 * var(--cell)); }
-          :host([repository]) b, :host([page]) b { display: none; }`,
-      },
       'x-button': {
-        summary: 'Header action, setting adjustment or Open on GitHub',
-        note: 'Three rows of target. Open on GitHub looks two rows tall: half blocks fill half of the first and last.',
-        attrs: { variant: ['primary', 'secondary'], size: ['standard', 'adjustment'] },
-        sample: 'Open on GitHub',
-        css: `:host { display: grid; place-items: center; height: calc(3 * var(--row));
-          font-weight: bold; cursor: pointer; }
-          :host([variant="primary"]) { width: calc(24 * var(--cell)); margin-inline: calc(2 * var(--cell)); color: var(--bg);
-            background: linear-gradient(var(--accent), var(--accent)) no-repeat center / 100% calc(2 * var(--row)); }
-          :host([variant="secondary"]) { box-sizing: border-box;
-            justify-items: end; padding-right: calc(2 * var(--cell)); color: var(--accent); }
-          :host([slot="back"]) { width: calc(14 * var(--cell)); justify-items: start; padding-left: calc(2 * var(--cell)); }
-          :host([size="adjustment"]) { width: calc(6 * var(--cell)); height: calc(2 * var(--row)); align-items: start; }`,
+        attrs: { size: ['adjustment'] },
+        css: `:host([size="adjustment"]) { width: calc(6 * var(--cell)); height: calc(2 * var(--row)); align-items: start; }`,
       },
-      'x-columns': {
-        summary: 'List and quota/detail panes with independent clipping',
-        attrs: { focus: ['list', 'detail'], footer: ['absent', 'present'] },
-        html: '<div><slot name="list"></slot></div><aside><slot></slot></aside>',
-        css: `:host { display: grid; grid-template-columns: repeat(2, calc(60 * var(--cell)));
-          height: calc(36 * var(--row)); } :host([footer="present"]) { height: calc(35 * var(--row)); }
-          div, aside { overflow: hidden; } div { position: relative; }
-          /* The last cell of the list's trailing padding holds the divider. */
-          div::after { position: absolute; top: 0; right: 0; pointer-events: none;
-            width: var(--cell); white-space: pre; color: var(--muted);
-            content: "${Array(36).fill('│').join('\\A ')}"; }
-          :host([focus="detail"]) div::after { color: var(--accent);
-            content: "${Array(36).fill('┃').join('\\A ')}"; }`,
-      },
-      'x-viewport': {
-        summary: 'Scrollable page below the header',
-        attrs: { offset: ['0', '9', '10'] },
-        note: 'Offset counts rows already scrolled out of view.',
-        html: '<div><slot></slot></div>',
-        css: `:host { overflow: hidden; }
-          :host([offset="9"]) div { margin-top: calc(-9 * var(--row)); }
-          :host([offset="10"]) div { margin-top: calc(-10 * var(--row)); }`,
+      'x-message': {
+        attrs: { indent: ['agent'] },
+        css: `:host([indent="agent"]) { white-space: pre-wrap; padding-left: calc(4 * var(--cell)); }`,
       },
       'x-settings': {
         summary: 'Settings page with controls kept near their labels',
@@ -123,23 +70,6 @@
         props: ['percent'],
         html: 'Yellow from <b>{{percent}} %</b>',
         css: `:host { ${inset} padding-bottom: var(--row); } b { color: var(--warning); }`,
-      },
-      'x-heading': {
-        summary: 'Section name, owner and count, or repository',
-        sample: 'avery · 5',
-        html: '<b><slot></slot></b><span>' + '─'.repeat(60) + '</span>',
-        css: `:host { ${inset} ${line} display: flex; gap: var(--cell); color: var(--accent); }
-          span { overflow: hidden; color: var(--muted); }`,
-      },
-      'x-message': {
-        summary: 'Reading, empty state or problem',
-        attrs: { tone: ['muted', 'warning', 'danger'], indent: ['normal', 'agent'], gap: ['0', '1'] },
-        sample: 'Loading…',
-        css: `:host { ${inset} color: var(--muted); }
-          :host([gap="1"]) { padding-bottom: var(--row); }
-          :host([indent="agent"]) { white-space: pre-wrap; padding-left: calc(4 * var(--cell)); }
-          :host([tone="warning"]) { color: var(--warning); }
-          :host([tone="danger"]) { color: var(--danger); }`,
       },
       'x-quotas': {
         summary: 'Agent windows in command order',
@@ -192,11 +122,6 @@
       'x-title': {
         summary: 'Pull request title, shortened in the list and complete in detail',
         css: ':host { display: inline-block; vertical-align: top; } :host(:not([slot])) { display: block; ' + inset + 'font-weight: bold; color: var(--strong); }',
-      },
-      'x-wide-char': {
-        summary: 'Double-width terminal character',
-        sample: '雪',
-        css: ':host { display: inline-block; width: calc(2 * var(--cell)); vertical-align: top; }',
       },
       'x-metadata': {
         summary: 'State, author, branches, diff and labels',
