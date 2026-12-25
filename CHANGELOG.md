@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/cr0cK/herdr-greenlight/compare/v0.1.0...v0.2.0) (2026-12-25)
+
+
+### Added
+
+* show pull requests with badges and traffic lights ([#15](https://github.com/cr0cK/herdr-greenlight/issues/15)) ([240ed88](https://github.com/cr0cK/herdr-greenlight/commit/240ed88f5614f564eeecc51f18407579cf53cbbc))
+
 ## 0.1.0 (2026-12-25)
 
 
