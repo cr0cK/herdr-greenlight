@@ -38,6 +38,31 @@ jobs:
           uv sync --locked
           make check
 
+  check-macos:
+    name: Check (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        env:
+          UV_PYTHON_DOWNLOADS: automatic
+      - name: Sync and check (Python 3.14)
+        env:
+          UV_PYTHON: "3.14"
+          UV_PYTHON_DOWNLOADS: automatic
+        run: |
+          uv sync --locked
+          make check
+      - name: Sync and check (Python 3.10)
+        env:
+          UV_PYTHON: "3.10"
+          UV_PROJECT_ENVIRONMENT: .local/venv310
+          UV_PYTHON_DOWNLOADS: automatic
+        run: |
+          uv sync --locked
+          make check
+
   hooks:
     name: Pre-commit hooks
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -69,7 +94,7 @@ jobs:
   # required check. A commit status of the same name does. The title comes from release-please.
   release-statuses:
     name: Release PR statuses
-    needs: [check, hooks]
+    needs: [check, check-macos, hooks]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'release-please--') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
@@ -78,6 +103,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CHECK: ${{ needs.check.result }}
+          CHECK_MACOS: ${{ needs.check-macos.result }}
           HOOKS: ${{ needs.hooks.result }}
         run: |
           post() {
@@ -86,5 +112,6 @@ jobs:
               -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           }
           post "Check" "$CHECK"
+          post "Check (macOS)" "$CHECK_MACOS"
           post "Pre-commit hooks" "$HOOKS"
           post "Conventional Commits title" success

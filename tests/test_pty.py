@@ -341,6 +341,7 @@ def test_pty_press_released_elsewhere_does_nothing(spawn_pty):
     )
     pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=20)
     pty.wait_for(lambda b: b"IDLE" in b)
+    pty.settle()
 
     # Refresh button occupies right 13 cols (1-based cols 36..48), rows 1..3.
     # Press on Refresh (42, 2) and release at (5, 10) -> must NOT fire.
@@ -455,6 +456,7 @@ def test_pty_no_byte_written_when_nothing_changed(spawn_pty):
     pty.wait_for(
         lambda b: b"gh was not found." in b and b"Install GitHub CLI" in b and b"agent found on this host." in b
     )
+    pty.settle()
     pty.clear_buffer()
 
     # Left arrow on the home list changes nothing, so the cell diff is empty and zero bytes are written.

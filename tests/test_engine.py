@@ -9,11 +9,11 @@ import os
 import pty
 import re
 import signal
-import termios
 import threading
 import time
 
 import pytest
+from conftest import tty_attrs
 from greenlight.events import (
     Event,
     InputParser,
@@ -450,7 +450,7 @@ def test_columns_equal_half_width_and_divider_in_trailing_padding():
 def test_terminal_failed_enter_rolls_back_tty_blocking_and_signals():
     master, slave = pty.openpty()
     try:
-        saved_termios = termios.tcgetattr(slave)
+        saved_termios = tty_attrs(slave)
         assert os.get_blocking(slave) is True
         saved_term = signal.getsignal(signal.SIGTERM)
 
@@ -463,7 +463,7 @@ def test_terminal_failed_enter_rolls_back_tty_blocking_and_signals():
         with pytest.raises(OSError) as exc_info, term:
             pass
         assert exc_info.value.errno == errno.EBADF
-        assert termios.tcgetattr(slave) == saved_termios
+        assert tty_attrs(slave) == saved_termios
         assert os.get_blocking(slave) is True
         assert signal.getsignal(signal.SIGTERM) == saved_term
         assert term._wake_r == -1 and term._wake_w == -1
@@ -475,7 +475,7 @@ def test_terminal_failed_enter_rolls_back_tty_blocking_and_signals():
             term2 = Terminal(in_fd=slave, out_fd=pipe_w)
             with pytest.raises(BrokenPipeError), term2:
                 pass
-            assert termios.tcgetattr(slave) == saved_termios
+            assert tty_attrs(slave) == saved_termios
             assert os.get_blocking(slave) is True
             assert signal.getsignal(signal.SIGTERM) == saved_term
             assert term2._wake_r == -1 and term2._wake_w == -1
@@ -514,7 +514,7 @@ def test_terminal_restore_write_is_bounded_and_restores_blocking():
     pipe_r, pipe_w = os.pipe()
     os.set_blocking(pipe_w, False)
     try:
-        saved_termios = termios.tcgetattr(slave)
+        saved_termios = tty_attrs(slave)
         term = Terminal(in_fd=slave, out_fd=pipe_w)
         term.enter()
         assert os.get_blocking(slave) is False
@@ -528,7 +528,7 @@ def test_terminal_restore_write_is_bounded_and_restores_blocking():
         term.restore()
         elapsed = time.monotonic() - t0
         assert elapsed < 1.0
-        assert termios.tcgetattr(slave) == saved_termios
+        assert tty_attrs(slave) == saved_termios
         assert os.get_blocking(slave) is True
 
         # Shared terminal fd (in_fd == out_fd) also restores its original blocking mode.
@@ -537,7 +537,7 @@ def test_terminal_restore_write_is_bounded_and_restores_blocking():
         with shared:
             assert os.get_blocking(slave) is False
         assert os.get_blocking(slave) is True
-        assert termios.tcgetattr(slave) == saved_termios
+        assert tty_attrs(slave) == saved_termios
     finally:
         os.close(master)
         os.close(slave)
@@ -648,7 +648,7 @@ def pty_terminal():
 
 def test_restore_goes_on_when_the_exit_write_raises(pty_terminal, monkeypatch):
     _, slave, term = pty_terminal
-    saved, handler = termios.tcgetattr(slave), signal.getsignal(signal.SIGTERM)
+    saved, handler = tty_attrs(slave), signal.getsignal(signal.SIGTERM)
     term.enter()
 
     def _refuse(*_args) -> None:
@@ -656,7 +656,7 @@ def test_restore_goes_on_when_the_exit_write_raises(pty_terminal, monkeypatch):
 
     monkeypatch.setattr(term, "_write_bounded", _refuse)
     term.restore()
-    assert termios.tcgetattr(slave) == saved
+    assert tty_attrs(slave) == saved
     assert os.get_blocking(slave)
     assert signal.getsignal(signal.SIGTERM) is handler
 
