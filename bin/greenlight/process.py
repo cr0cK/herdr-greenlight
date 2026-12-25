@@ -5,11 +5,12 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import selectors
 import signal
 import subprocess
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 # MON §7 / §10: SIGTERM then SIGKILL 2 seconds later.
@@ -27,6 +28,7 @@ class CommandResult:
     not_found: bool = False
     os_error: str | None = None
     cancelled: bool = False
+    oversized: bool = False
 
 
 def _group_alive(pgid: int) -> bool:
@@ -62,6 +64,47 @@ def terminate_process_group(proc: subprocess.Popen[bytes], *, grace_s: float = K
             proc.wait(timeout=1.0)
 
 
+# The app server stays alive after replying. A wrapper can also exit while its
+# descendants still hold both pipes. Neither protocol can use communicate().
+OutputHandler = Callable[[bool, bytes], bool]
+OUTPUT_LIMIT = 1024 * 1024
+
+
+def _exchange(
+    proc: subprocess.Popen[bytes], timeout: float, request: bytes | None, receive: OutputHandler
+) -> CommandResult:
+    deadline = time.monotonic() + timeout
+    buffers = (bytearray(), bytearray())
+    with selectors.DefaultSelector() as selector:
+        selector.register(proc.stdout, selectors.EVENT_READ, False)
+        selector.register(proc.stderr, selectors.EVENT_READ, True)
+        if proc.stdin is not None and request:
+            # One small batch, leaving stdin open until the reply.
+            with contextlib.suppress(BrokenPipeError):
+                proc.stdin.write(request)
+                proc.stdin.flush()
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return CommandResult(None, timed_out=True)
+            exited = proc.poll() is not None
+            ready = selector.select(0 if exited else min(left, 0.05))
+            if exited and not ready:
+                break
+            for key, _ in ready:
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                buffer = buffers[key.data]
+                if len(buffer) + len(chunk) > OUTPUT_LIMIT:
+                    return CommandResult(None, oversized=True)
+                buffer.extend(chunk)
+                if receive(key.data, chunk):
+                    return CommandResult(proc.poll())
+    return CommandResult(proc.returncode, *(b.decode("utf-8", "replace") for b in buffers))
+
+
 class ProcessTracker:
     """Track active child process groups so timeouts and plugin shutdown leave no orphans."""
 
@@ -81,6 +124,8 @@ class ProcessTracker:
         timeout: float,
         env: Mapping[str, str] | None = None,
         cwd: str | None = None,
+        request: bytes | None = None,
+        receive: OutputHandler | None = None,
     ) -> CommandResult:
         """Run `argv` in a new session/process group without a shell."""
         with self._cond:
@@ -91,7 +136,7 @@ class ProcessTracker:
         try:
             proc = subprocess.Popen(
                 list(argv),
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE if request is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 env=None if env is None else dict(env),
@@ -122,11 +167,20 @@ class ProcessTracker:
                 # before stop_all() can return.
                 self._to_terminate.append(proc)
                 self._cond.notify_all()
+                # Keep the caller's temporary launchers alive until the group is gone.
+                self._cond.wait_for(lambda: not self._terminating)
                 return CommandResult(exit_code=None, cancelled=True)
             self._active[proc.pid] = proc
             self._cond.notify_all()
 
         try:
+            if receive is not None:
+                try:
+                    return _exchange(proc, timeout, request, receive)
+                finally:
+                    self._close_pipes(proc)
+                    if proc.poll() is None or _group_alive(proc.pid):
+                        terminate_process_group(proc, grace_s=self._kill_grace_s)
             out_bytes, err_bytes = proc.communicate(timeout=timeout)
             with self._cond:
                 was_stopped = self._stopped
@@ -212,7 +266,7 @@ class ProcessTracker:
 
     @staticmethod
     def _close_pipes(proc: subprocess.Popen[bytes]) -> None:
-        for stream in (proc.stdout, proc.stderr):
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
             if stream is not None:
                 with contextlib.suppress(OSError):
                     stream.close()

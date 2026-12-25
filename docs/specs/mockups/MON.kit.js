@@ -1,17 +1,12 @@
-// MON additions not built yet (MON-P3 quotas, MON-P4 settings).
+// MON additions not built yet (MON-P4 settings).
 (() => {
   const inset = 'padding-inline: calc(2 * var(--cell));';
-  const line = 'height: var(--row); white-space: pre; overflow: hidden;';
   (window.KIT_ADD = window.KIT_ADD || []).push({
     spec: 'MON',
     components: {
       'x-button': {
         attrs: { size: ['adjustment'] },
         css: `:host([size="adjustment"]) { width: calc(6 * var(--cell)); height: calc(2 * var(--row)); align-items: start; }`,
-      },
-      'x-message': {
-        attrs: { indent: ['agent'] },
-        css: `:host([indent="agent"]) { white-space: pre-wrap; padding-left: calc(4 * var(--cell)); }`,
       },
       'x-settings': {
         summary: 'Settings page with controls kept near their labels',
@@ -45,30 +40,6 @@
         props: ['percent'],
         html: 'Yellow from <b>{{percent}} %</b>',
         css: `:host { ${inset} padding-bottom: var(--row); } b { color: var(--warning); }`,
-      },
-      'x-quotas': {
-        summary: 'Agent windows in command order',
-        css: ':host { padding-bottom: var(--row); }',
-      },
-      'x-agent': {
-        summary: 'Agent name and readings',
-        props: ['name'],
-        html: '<b>{{name}}</b><slot></slot>',
-        css: 'b { ' + inset + 'color: var(--strong); }',
-      },
-      'x-quota': {
-        summary: 'Usage, pace and reset of a single window',
-        attrs: { tone: ['normal', 'warning', 'full', 'stale'] },
-        props: ['window', 'percent', 'reset', 'used', 'rest'],
-        html: '<span>{{window}}</span><b>{{used}}<span>{{rest}}</span></b><strong>{{percent}} %</strong><span>{{reset}}</span>',
-        css: `:host { ${line} display: grid; padding-left: calc(4 * var(--cell));
-          grid-template-columns: calc(6 * var(--cell)) calc(12 * var(--cell)) calc(6 * var(--cell)) auto;
-          color: var(--success); }
-          span { color: var(--muted); } strong { text-align: right; }
-          :host > span:last-child { padding-left: calc(2 * var(--cell)); }
-          :host([tone="warning"]) { color: var(--warning); }
-          :host([tone="full"]) { color: var(--danger); }
-          :host([tone="stale"]) { color: var(--muted); }`,
       },
     },
   });

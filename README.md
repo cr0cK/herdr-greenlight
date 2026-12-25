@@ -38,7 +38,10 @@ it, defaults apply.
 {
   "author": "@me",
   "order": ["my-org", "my-account"],
-  "exclude": ["archived-org", "my-org/noisy-repo"]
+  "exclude": ["archived-org", "my-org/noisy-repo"],
+  "threshold": 80,
+  "hide_agents": ["agy"],
+  "agents": [{"command": "claude-work", "type": "claude"}]
 }
 ```
 
@@ -46,6 +49,17 @@ it, defaults apply.
 - `order` (default `[]`): accounts and organizations to show first, in that order.
 - `exclude` (default `[]`): up to 100 entries to leave out of the search, each an `owner` or
   `owner/name`.
+- `threshold` defaults to 80. Choose a whole percentage from 50 to 100. Usage turns yellow at
+  that rounded percentage and red at 100.
+- `hide_agents` defaults to `[]`. List any built-in commands to skip (`claude`, `codex`, `agy`).
+- `agents` defaults to `[]`. Add up to five commands. Each `type` names the built-in command
+  whose protocol it uses. Use a command name (letters, digits, `.`, `_`, `+`, `-`) or a path
+  starting with `/` or `~/` and containing no colon. Final names must be unique ignoring case and
+  cannot be Claude, Codex or Antigravity. Links to the same built-in executable are skipped.
+
+Greenlight looks in `PATH`, then `~/.local/bin`. The vertical mark shows how much of the quota
+window has passed. Quotas refresh hourly and on opening if the last attempt was over five minutes
+ago. Press `r` or tap **Refresh** to read both quotas and pull requests.
 
 ## Phone
 

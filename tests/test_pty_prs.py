@@ -156,9 +156,9 @@ def test_pty_open_detail_and_back_keys_and_pointer(spawn_pty, tmp_path: Path):
     pty.send(b"\x1b[D")
     pty.wait_for(lambda b: b"Greenlight" in b and b"#101" in b and b"#102" in b)
 
-    # Open #101 via pointer tap (press + release on 1-based row 6, col 10).
+    # Open #101 via pointer tap (press + release on 1-based row 8, col 10).
     pty.clear_buffer()
-    pty.send(b"\x1b[<0;10;6M\x1b[<0;10;6m")
+    pty.send(b"\x1b[<0;10;8M\x1b[<0;10;8m")
     pty.wait_for(lambda b: b"Back" in b and b"reed #101" in b and b"Alpha" in b and b"body" in b)
 
     # Return via pointer tap on Back button (1-based col 4, row 2).
@@ -304,10 +304,8 @@ def test_pty_open_browser_present_missing_and_no_display(spawn_pty, tmp_path: Pa
     )
     pty1.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
     pty1.send(b"o")
-    # Also click Open on GitHub button in right column (row 15 in 1-based -> let's find button via narrow or wide).
-    # In wide mode with 1 label & 1 green check: row 4 heading, 5 title, 6-8 meta, 9 blank, 10 status, 11 bar,
-    # 12 counts, 13 blank, 14-16 button (0-based) => 1-based row 16, col 70!
-    pty1.send(b"\x1b[<0;70;16M\x1b[<0;70;16m")
+    # The empty quota section occupies two rows above the detail.
+    pty1.send(b"\x1b[<0;70;18M\x1b[<0;70;18m")
     # Wait for both launches to be logged without fixed sleep.
     pty1.wait_for(lambda _b: opened_log.is_file() and len(opened_log.read_text(encoding="utf-8").splitlines()) >= 2)
     assert opened_log.read_text(encoding="utf-8").splitlines() == [
@@ -342,7 +340,7 @@ def test_pty_open_browser_present_missing_and_no_display(spawn_pty, tmp_path: Pa
     )
     pty3.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
     pty3.clear_buffer()
-    pty3.send(b"\x1b[<0;70;16M\x1b[<0;70;16m")
+    pty3.send(b"\x1b[<0;70;18M\x1b[<0;70;18m")
     pty3.wait_for(lambda b: b"No browser on this host. Ctrl+click the button." in b)
     pty3.send(b"q")
     assert pty3.wait_exit() == 0

@@ -452,7 +452,9 @@ def test_pty_wide_char_cut_at_edge_and_escape_in_text_as_plain(spawn_pty):
 
 def test_pty_no_byte_written_when_nothing_changed(spawn_pty):
     pty = spawn_pty(cols=48, rows=20)
-    pty.wait_for(lambda b: b"gh was not found." in b and b"Install GitHub CLI" in b)
+    pty.wait_for(
+        lambda b: b"gh was not found." in b and b"Install GitHub CLI" in b and b"agent found on this host." in b
+    )
     pty.clear_buffer()
 
     # Left arrow on the home list changes nothing, so the cell diff is empty and zero bytes are written.

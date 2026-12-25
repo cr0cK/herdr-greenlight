@@ -378,8 +378,13 @@ class Message:
     gap: MessageGap = "none"
     scroll_key: str | None = None
 
+    indent: Literal["normal", "agent"] = "normal"
+
+    def _inset(self) -> int:
+        return 2 * INSET_X if self.indent == "agent" else INSET_X
+
     def _lines(self, width: int) -> list[str]:
-        usable = max(1, width - 2 * INSET_X)
+        usable = max(1, width - self._inset() - INSET_X)
         return wrap_text(self.text, usable)
 
     def measure(self, width: int) -> int:
@@ -387,13 +392,93 @@ class Message:
         return len(self._lines(width)) + extra
 
     def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
-        usable = max(1, width - 2 * INSET_X)
+        usable = max(1, width - self._inset() - INSET_X)
         style = style_for(self.tone)
         lines = self._lines(width)
         for idx, line in enumerate(lines):
-            grid.put_text(row + idx, col + INSET_X, line, style=style, max_width=usable)
+            grid.put_text(row + idx, col + self._inset(), line, style=style, max_width=usable)
         extra = GAP_ROW if self.gap == "row" else GAP_NONE
         return len(lines) + extra
+
+
+@dataclass(frozen=True)
+class AgentName:
+    name: str
+    scroll_key: str
+
+    def measure(self, width: int) -> int:
+        return 1
+
+    def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
+        usable = width - 2 * INSET_X
+        grid.put_text(
+            row, col + INSET_X, truncate_visible(self.name, usable), style=style_for("strong"), max_width=usable
+        )
+        return 1
+
+
+@dataclass(frozen=True)
+class QuotaGauge:
+    label: str
+    used: float
+    percent: int
+    pace: float | None
+    reset: str
+    tone: str
+    expired: bool
+    scroll_key: str
+
+    def _layout(self, width: int) -> tuple[int, int, list[str]]:
+        start = 2 * INSET_X + max(6, display_width(self.label) + 1)
+        if self.expired:
+            return start, 0, wrap_text(self.reset, width - start)
+        cells = 12
+        reset = self.reset
+        room = width - start - 8
+        if cells + len(reset) > room:
+            reset = reset.removeprefix("resets ")
+            cells = max(5, min(cells, room - len(reset)))
+            if cells + len(reset) > room:
+                reset = reset.removeprefix("in ")
+        # A long, nonstandard duration can leave too little room even at minimum width.
+        return start, cells, ([reset] if cells + len(reset) <= room else ["", reset])
+
+    def measure(self, width: int) -> int:
+        return len(self._layout(width)[2])
+
+    def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
+        start, cells, lines = self._layout(width)
+        muted = style_for("muted")
+        grid.put_text(row, col + 2 * INSET_X, self.label, style=muted)
+        if cells:
+            color = style_for(
+                {
+                    "normal": "success_strong",
+                    "warning": "warning_strong",
+                    "full": "danger_strong",
+                    "stale": "muted_strong",
+                }[self.tone]
+            )
+            filled = int(self.used * cells / 100 + 0.5)
+            mark = min(cells - 1, int(self.pace * cells + 0.5)) if self.pace is not None else None
+            for index in range(cells):
+                glyph = DIVIDER_CHAR if index == mark else BAR_FILLED_CHAR if index < filled else BAR_EMPTY_CHAR
+                grid.put_text(
+                    row, col + start + index, glyph, style=color if index < filled else style_for("muted_strong")
+                )
+            percent = f"{self.percent} %"
+            grid.put_text(row, col + start + cells + 6 - len(percent), percent, style=color)
+        for i, line in enumerate(lines):
+            x = start + cells + 8 if cells and not i else start
+            grid.put_text(row + i, col + x, line, style=muted, max_width=width - x)
+        return len(lines)
+
+
+def quota_section(rows: list[Component]) -> list[Component]:
+    """Keep the rows separate so each window can anchor a scrolling page."""
+    if not rows:
+        return [Message("No agent found on this host.", gap="row", scroll_key="quota:empty")]
+    return [*rows, Message("", scroll_key="quota:gap")]
 
 
 @dataclass(frozen=True)
@@ -439,7 +524,6 @@ class PullRequestItem:
     selection: SelectionState = "off"
     action: str = "select_pr"
     payload: Any = None
-    scroll_key: str | None = None
 
     def _id(self) -> str:
         if self.scroll_key is not None:

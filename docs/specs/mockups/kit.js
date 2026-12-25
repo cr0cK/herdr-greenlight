@@ -159,13 +159,44 @@
         css: `:host { ${inset} ${line} display: flex; gap: var(--cell); color: var(--accent); }
           span { overflow: hidden; color: var(--muted); }`,
       },
+      'x-quotas': {
+        source: 'bin/greenlight/ui/components.py#quota_section',
+        note: 'Python returns individually anchored rows and a trailing gap.',
+        summary: 'Agent windows in command order',
+        css: ':host { padding-bottom: var(--row); }',
+      },
+      'x-agent': {
+        source: 'bin/greenlight/ui/components.py#AgentName',
+        note: 'The name and window rows are siblings in the viewport.',
+        summary: 'Agent name and readings',
+        props: ['name'],
+        html: '<b>{{name}}</b><slot></slot>',
+        css: 'b { ' + inset + 'color: var(--strong); }',
+      },
+      'x-quota': {
+        source: 'bin/greenlight/ui/components.py#QuotaGauge',
+        note: 'Python fits the bar and reset to the available cells and draws the pace mark from the elapsed share.',
+        summary: 'Usage, pace and reset of a single window',
+        attrs: { tone: ['normal', 'warning', 'full', 'stale'] },
+        props: ['window', 'percent', 'reset', 'used', 'rest'],
+        html: '<span>{{window}}</span><b>{{used}}<span>{{rest}}</span></b><strong>{{percent}} %</strong><span>{{reset}}</span>',
+        css: `:host { ${line} display: grid; padding-left: calc(4 * var(--cell));
+          grid-template-columns: calc(6 * var(--cell)) calc(12 * var(--cell)) calc(6 * var(--cell)) auto;
+          color: var(--success); }
+          span { color: var(--muted); } strong { text-align: right; }
+          :host > span:last-child { padding-left: calc(2 * var(--cell)); }
+          :host([tone="warning"]) { color: var(--warning); }
+          :host([tone="full"]) { color: var(--danger); }
+          :host([tone="stale"]) { color: var(--muted); }`,
+      },
       'x-message': {
         summary: 'Reading, empty state or problem',
         source: 'bin/greenlight/ui/components.py#Message',
         note: 'Wraps words cleanly; gap is "none" or "row" in Python.',
-        attrs: { tone: ['muted', 'warning', 'danger'], indent: ['normal'], gap: ['0', '1'] },
+        attrs: { tone: ['muted', 'warning', 'danger'], indent: ['normal', 'agent'], gap: ['0', '1'] },
         sample: 'Loading…',
         css: `:host { ${inset} color: var(--muted); }
+          :host([indent="agent"]) { white-space: pre-wrap; padding-left: calc(4 * var(--cell)); }
           :host([gap="1"]) { padding-bottom: var(--row); }
           :host([tone="warning"]) { color: var(--warning); }
           :host([tone="danger"]) { color: var(--danger); }`,
