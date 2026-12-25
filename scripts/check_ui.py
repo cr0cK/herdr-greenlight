@@ -24,11 +24,22 @@ _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 _RAW_COLOR_NAMES = frozenset({"red", "green", "yellow", "blue", "cyan", "magenta", "white", "black", "gray", "grey"})
 _STYLE_CALLS = frozenset({"Style", "Color", "Rgb", "Role", "style_for"})
 _STYLE_NAMES = frozenset(
-    {"ROLE_STYLES", "ANSI_RED", "ANSI_GREEN", "ANSI_YELLOW", "ANSI_BLUE", "ANSI_MAGENTA", "ANSI_CYAN"}
+    {
+        "ROLE_STYLES",
+        "DEFAULT_STYLE",
+        "ANSI_RED",
+        "ANSI_GREEN",
+        "ANSI_YELLOW",
+        "ANSI_BLUE",
+        "ANSI_MAGENTA",
+        "ANSI_CYAN",
+    }
 )
 _STYLE_KWARGS = frozenset(
-    {"fg", "bg", "color", "background", "rgb_fg", "rgb_bg", "style", "bold", "dim", "italic", "underline", "reverse"}
+    {"fg", "bg", "color", "background", "rgb_fg", "rgb_bg", "style", "bold", "dim", "italic", "underline"}
 )
+# `reverse` is valid on non-UI sorting calls (`sorted(..., reverse=True)`, `.sort(reverse=True)`).
+_SCOPED_STYLE_KWARGS = frozenset({"reverse"})
 _VARIANT_KWARGS = frozenset({"variant", "tone", "role"})
 _DIRECT_CELL_CALLS = frozenset({"Cell"})
 _DIRECT_CELL_METHODS = frozenset(
@@ -45,6 +56,9 @@ _DIRECT_CELL_METHODS = frozenset(
         "vline",
     }
 )
+_PRESENTATION_METHODS = frozenset({"draw", "render", "render_diff", "style_for", *_DIRECT_CELL_METHODS})
+_LAYOUT_POS_METHODS = frozenset({"draw", "measure"})
+_LAYOUT_POS_CALLS = frozenset({"Grid", "HitTarget", "ViewportRegion"})
 _LAYOUT_KWARGS = frozenset(
     {
         "x",
@@ -114,6 +128,21 @@ def _is_layout_dim_expr(node: ast.AST) -> bool:
     return False
 
 
+def _call_target_name(func: ast.expr) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def _is_presentation_call(func: ast.expr) -> bool:
+    name = _call_target_name(func)
+    if not name:
+        return False
+    return name[0].isupper() or name in _PRESENTATION_METHODS
+
+
 class _FileChecker(ast.NodeVisitor):
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -139,6 +168,11 @@ class _FileChecker(ast.NodeVisitor):
         if node.id in _STYLE_NAMES:
             self._add(node, "color-or-attribute", f"direct style token {node.id!r} outside design system")
 
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if node.attr in _STYLE_NAMES:
+            self._add(node, "color-or-attribute", f"direct style token .{node.attr} outside design system")
+        self.generic_visit(node)
+
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
         if isinstance(func, ast.Name):
@@ -155,10 +189,20 @@ class _FileChecker(ast.NodeVisitor):
             elif func.attr in _DIRECT_CELL_METHODS:
                 self._add(node, "direct-cell-write", f"direct cell draw .{func.attr}() outside design system")
 
+        is_layout_pos_call = (
+            (isinstance(func, ast.Attribute) and func.attr in _LAYOUT_POS_METHODS)
+            or (isinstance(func, ast.Name) and func.id in _LAYOUT_POS_CALLS)
+            or (isinstance(func, ast.Attribute) and func.attr in _LAYOUT_POS_CALLS)
+        )
+        if is_layout_pos_call:
+            for arg in node.args:
+                if _is_number(arg):
+                    self._add(arg, "layout-number", "literal positional layout number outside design system")
+
         for kw in node.keywords:
             if kw.arg is None:
                 continue
-            if kw.arg in _STYLE_KWARGS:
+            if kw.arg in _STYLE_KWARGS or (kw.arg in _SCOPED_STYLE_KWARGS and _is_presentation_call(func)):
                 self._add(kw, "color-or-attribute", f"style/color keyword {kw.arg!r} outside design system")
             elif (
                 kw.arg in _VARIANT_KWARGS

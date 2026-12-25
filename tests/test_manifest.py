@@ -59,6 +59,57 @@ def test_entry_script_parses_on_old_python3_and_warns(monkeypatch):
     assert gl.check_python_version((3, 10, 0)) is True
 
 
+def test_gl_main_dispatches_open_before_version_check(tmp_path: Path, monkeypatch):
+    gl = _load_gl_module()
+    record = tmp_path / "argv.json"
+    stub = tmp_path / "herdr-stub"
+    stub.write_text(
+        f"#!/usr/bin/env python3\nimport json, sys\nopen({str(record)!r}, 'w').write(json.dumps(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+
+    buf = io.StringIO()
+    waited: list[bool] = []
+    monkeypatch.setattr(gl.sys, "version_info", (3, 9, 18))
+    monkeypatch.setattr(gl.sys, "stdout", buf)
+    monkeypatch.setattr(gl, "wait_for_key", lambda: waited.append(True))
+    monkeypatch.setenv("HERDR_BIN_PATH", str(stub))
+    monkeypatch.setenv("HERDR_PLUGIN_ID", "cr0ck.greenlight")
+
+    # `open` runs on Python 3.9 without tripping the monitor version notice.
+    assert gl.main(["open"]) == 0
+    assert json.loads(record.read_text(encoding="utf-8")) == [
+        "plugin",
+        "pane",
+        "open",
+        "--plugin",
+        "cr0ck.greenlight",
+        "--entrypoint",
+        "monitor",
+        "--placement",
+        "popup",
+        "--width",
+        "100%",
+        "--height",
+        "100%",
+    ]
+    assert buf.getvalue() == ""
+    assert waited == []
+
+    # `monitor` performs the compatibility check before importing the 3.10+ engine.
+    monkeypatch.setitem(gl.sys.modules, "greenlight.app", None)
+    assert gl.main(["monitor"]) == 1
+    assert buf.getvalue() == "Greenlight needs Python 3.10 or later.\n"
+    assert waited == [True]
+
+
+def test_readme_links_herdr_dev():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "[herdr](https://herdr.dev)" in readme
+    assert "https://github.com/cr0cK/herdr)" not in readme
+
+
 def test_all_python_files_parse_on_python_310():
     for folder in ("bin", "scripts", "tests"):
         for path in sorted((ROOT / folder).rglob("*.py")):

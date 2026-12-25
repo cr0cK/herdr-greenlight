@@ -11,10 +11,14 @@ import signal
 import struct
 import sys
 import termios
+import time
 import tty
 from typing import Any
 
 from greenlight.ui.grid import ENTER_SCREEN, EXIT_SCREEN
+
+# Bound best-effort restoration writes so a stalled reader cannot wedge exit.
+RESTORE_WRITE_TIMEOUT_S = 0.2
 
 
 class Terminal:
@@ -24,11 +28,15 @@ class Terminal:
         self._in_fd = sys.stdin.fileno() if in_fd is None else in_fd
         self._out_fd = sys.stdout.fileno() if out_fd is None else out_fd
         self._saved_termios: list[Any] | None = None
+        self._saved_in_blocking: bool | None = None
+        self._saved_out_blocking: bool | None = None
         self._entered = False
+        self._screen_entered = False
         self._restored = False
         self._prev_signals: dict[int, Any] = {}
         self._resized = False
         self._stop_signal: int | None = None
+        self._wake_pending = False
 
         r_fd, w_fd = os.pipe()
         os.set_blocking(r_fd, False)
@@ -80,43 +88,79 @@ class Terminal:
             return
         self._entered = True
         self._restored = False
-        if os.isatty(self._in_fd):
-            self._saved_termios = termios.tcgetattr(self._in_fd)
-            tty.setraw(self._in_fd, termios.TCSADRAIN)
-            os.set_blocking(self._in_fd, False)
+        try:
+            # Install handlers before touching TTY state so signals never leave raw mode behind.
+            for sig, handler in (
+                (signal.SIGWINCH, self._on_sigwinch),
+                (signal.SIGTERM, self._on_stop_signal),
+                (signal.SIGHUP, self._on_stop_signal),
+                (signal.SIGINT, self._on_stop_signal),
+            ):
+                try:
+                    prev = signal.getsignal(sig)
+                    signal.signal(sig, handler)
+                    self._prev_signals[sig] = prev
+                except (OSError, ValueError):
+                    pass
 
-        for sig, handler in (
-            (signal.SIGWINCH, self._on_sigwinch),
-            (signal.SIGTERM, self._on_stop_signal),
-            (signal.SIGHUP, self._on_stop_signal),
-            (signal.SIGINT, self._on_stop_signal),
-        ):
-            try:
-                self._prev_signals[sig] = signal.getsignal(sig)
-                signal.signal(sig, handler)
-            except (OSError, ValueError):
-                pass
+            # Save both original blocking modes before altering either fd: O_NONBLOCK is
+            # shared across descriptors referring to the same terminal open file description.
+            with contextlib.suppress(OSError):
+                self._saved_in_blocking = os.get_blocking(self._in_fd)
+            with contextlib.suppress(OSError):
+                self._saved_out_blocking = os.get_blocking(self._out_fd)
 
-        self.write(ENTER_SCREEN)
+            if os.isatty(self._in_fd):
+                self._saved_termios = termios.tcgetattr(self._in_fd)
+                tty.setraw(self._in_fd, termios.TCSANOW)
+                os.set_blocking(self._in_fd, False)
+
+            os.set_blocking(self._out_fd, False)
+
+            self._screen_entered = True
+            self.write(ENTER_SCREEN)
+        except BaseException:
+            self.restore()
+            raise
 
     def restore(self) -> None:
+        """Restore terminal screen, raw mode, blocking flags, signals, and wake pipe.
+
+        Every cleanup step is independent so a dead PTY master or stalled reader
+        never skips subsequent steps.
+        """
         if self._restored:
             return
         self._restored = True
-        if self._entered:
+
+        if self._screen_entered:
+            self._screen_entered = False
             with contextlib.suppress(OSError):
-                self.write(EXIT_SCREEN)
-            if self._saved_termios is not None:
-                try:
-                    os.set_blocking(self._in_fd, True)
-                    termios.tcsetattr(self._in_fd, termios.TCSADRAIN, self._saved_termios)
-                except OSError:
-                    pass
-                self._saved_termios = None
-            for sig, prev in self._prev_signals.items():
-                with contextlib.suppress(OSError, ValueError):
-                    signal.signal(sig, prev)
-            self._prev_signals.clear()
+                self._write_bounded(EXIT_SCREEN, RESTORE_WRITE_TIMEOUT_S)
+
+        if self._saved_termios is not None:
+            saved = self._saved_termios
+            self._saved_termios = None
+            # TCSANOW avoids blocking on an undrained output buffer if the reader stopped.
+            with contextlib.suppress(OSError, termios.error):
+                termios.tcsetattr(self._in_fd, termios.TCSANOW, saved)
+
+        if self._saved_out_blocking is not None:
+            out_blocking = self._saved_out_blocking
+            self._saved_out_blocking = None
+            with contextlib.suppress(OSError):
+                os.set_blocking(self._out_fd, out_blocking)
+
+        if self._saved_in_blocking is not None:
+            in_blocking = self._saved_in_blocking
+            self._saved_in_blocking = None
+            with contextlib.suppress(OSError):
+                os.set_blocking(self._in_fd, in_blocking)
+
+        for sig, prev in list(self._prev_signals.items()):
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(sig, prev)
+        self._prev_signals.clear()
 
         for fd_attr in ("_wake_r", "_wake_w"):
             fd = getattr(self, fd_attr, -1)
@@ -133,18 +177,63 @@ class Terminal:
         self.restore()
 
     def write(self, data: bytes) -> None:
-        if not data:
+        if not data or self._stop_signal is not None:
             return
         view = memoryview(data)
         total = 0
         while total < len(view):
+            if self._stop_signal is not None:
+                return
             try:
                 written = os.write(self._out_fd, view[total:])
             except InterruptedError:
                 continue
             except BlockingIOError:
-                select.select([], [self._out_fd], [], 0.05)
+                if self._stop_signal is not None:
+                    return
+                rlist = [self._wake_r] if self._wake_r >= 0 else []
+                try:
+                    ready_r, _, _ = select.select(rlist, [self._out_fd], [], 0.05)
+                except InterruptedError:
+                    continue
+                except OSError:
+                    return
+                if self._wake_r in ready_r:
+                    self._drain_wake_pipe()
+                    self._wake_pending = True
+                    if self._stop_signal is not None:
+                        return
                 continue
+            if written == 0:
+                break
+            total += written
+
+    def _write_bounded(self, data: bytes, timeout: float) -> None:
+        if not data:
+            return
+        view = memoryview(data)
+        total = 0
+        deadline = time.monotonic() + max(0.0, timeout)
+        while total < len(view):
+            try:
+                written = os.write(self._out_fd, view[total:])
+            except InterruptedError:
+                if time.monotonic() >= deadline:
+                    return
+                continue
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                try:
+                    select.select([], [self._out_fd], [], remaining)
+                except InterruptedError:
+                    continue
+                except OSError:
+                    return
+                continue
+            except OSError:
+                return
             if written == 0:
                 break
             total += written
@@ -156,7 +245,7 @@ class Terminal:
         with contextlib.suppress(OSError):
             os.write(fd, b"\x00")
 
-    def drain_wake(self) -> None:
+    def _drain_wake_pipe(self) -> None:
         fd = self._wake_r
         if fd < 0:
             return
@@ -169,6 +258,10 @@ class Terminal:
                 break
             except OSError:
                 break
+
+    def drain_wake(self) -> None:
+        self._wake_pending = False
+        self._drain_wake_pipe()
 
     def read_input(self) -> bytes:
         try:
@@ -184,6 +277,8 @@ class Terminal:
         return chunk
 
     def wait_readable(self, timeout: float | None) -> tuple[bool, bool]:
+        if self._stop_signal is not None or self._wake_pending:
+            return (False, True)
         if timeout is not None and timeout < 0:
             timeout = 0.0
         fds = [self._in_fd]

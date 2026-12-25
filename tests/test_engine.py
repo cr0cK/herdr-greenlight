@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
+import io
 import os
+import pty
 import re
+import signal
+import termios
 import threading
+import time
 
+import pytest
 from greenlight.events import (
     Event,
     InputParser,
@@ -20,21 +28,27 @@ from greenlight.loop import LoopContext, run_loop
 from greenlight.terminal import Terminal
 from greenlight.ui import (
     Button,
+    Columns,
     Grid,
     Header,
+    Heading,
     HitTarget,
     Message,
     Page,
+    ScrollState,
     Viewport,
     display_width,
     sanitize,
     truncate_visible,
     wrap_text,
 )
+from greenlight.ui.text import iter_graphemes
 
 
 def test_grapheme_widths_and_target_alignment():
-    # Combining mark (width 1), joined emoji (2), variation selector emoji (2), flag (2), CJK (2).
+    # Combining mark (1), joined emoji (2), variation selector emoji (2), flag (2),
+    # lone regional indicator (2), wide emoji + U+FE0E (1), soft hyphen (1), CJK (2),
+    # and Cf characters like ZWSP/RLM staying 0.
     cases = [
         ("e\u0301", 1, True),
         ("👨‍👩‍👧", 2, True),
@@ -42,9 +56,16 @@ def test_grapheme_widths_and_target_alignment():
         ("⚠️", 2, True),
         ("❤️", 2, True),
         ("🇫🇷", 2, True),
+        ("🇫", 2, True),
+        ("⌚\ufe0e", 1, True),
+        ("\u00ad", 1, True),
         ("雪", 2, True),
         ("a\u0301b", 2, False),
+        ("a\u200bb", 2, False),
+        ("a\u200fb", 2, False),
     ]
+    assert display_width("\u200b") == 0
+    assert display_width("\u200f") == 0
     for sample, expected_width, single_cluster in cases:
         assert display_width(sample) == expected_width, f"wrong width for {sample!r}"
         grid = Grid(20, 3)
@@ -61,6 +82,48 @@ def test_grapheme_widths_and_target_alignment():
             assert grid.cells[0][0].width == 2
             assert grid.cells[0][1].width == 0
         assert grid.cells[0][expected_width].char == "T"
+        rendered = grid.render_diff(None).decode("utf-8")
+        # Every multi-codepoint grapheme must appear intact in the emitted stream.
+        for grapheme, _ in iter_graphemes(sample):
+            assert grapheme in rendered, f"complete grapheme {grapheme!r} missing from rendered stream"
+        if single_cluster:
+            assert f"\x1b[1;{expected_width + 1}HTARGET" in rendered
+
+
+def test_zwj_only_joins_valid_emoji_sequences():
+    assert display_width("A\u200d雪") == 3
+    assert display_width("👨\u200dA") == 3
+    assert display_width("A\u200d👨") == 3
+    assert display_width("A\u200dB") == 2
+
+    grid = Grid(20, 3)
+    used = grid.put_text(0, 0, "A\u200d雪")
+    assert used == 3
+    target = HitTarget("adj", row=0, col=used, rows=3, cols=6, action="tap")
+    grid.register_target(target)
+    grid.put_text(0, used, "TARGET")
+
+    assert grid.target_at(0, 3) == target
+    assert grid.target_at(0, 2) is None
+    rendered = grid.render_diff(None).decode("utf-8")
+    assert "A\u200d" in rendered
+    assert "雪" in rendered
+    assert "\x1b[1;4HTARGET" in rendered
+
+
+def test_renderer_resyncs_cursor_after_non_plain_ascii():
+    ascii_grid = Grid(10, 1)
+    ascii_grid.put_text(0, 0, "hello")
+    ascii_out = ascii_grid.render_diff(None).decode("utf-8")
+    assert "hello" in ascii_out
+    assert "\x1b[1;2H" not in ascii_out
+
+    for sample, expected_col in [("\u00ad", 2), ("🇫", 3), ("⌚\ufe0e", 2), ("e\u0301", 2), ("雪", 3)]:
+        grid = Grid(10, 1)
+        used = grid.put_text(0, 0, sample)
+        grid.put_text(0, used, "X")
+        out = grid.render_diff(None).decode("utf-8")
+        assert f"\x1b[1;{expected_col}HX" in out
 
 
 def test_sanitize_and_truncate_wide_char_at_edge():
@@ -219,6 +282,327 @@ def test_loop_background_work_and_timers_wake_loop():
         code = run_loop(ProbeApp(), terminal=term)
         assert code == 0
         assert seen == ["timer:tick", "task:bg:payload", "stopped"]
+    finally:
+        for fd in (in_r, in_w, out_r, out_w):
+            os.close(fd)
+
+
+def test_repeated_action_buttons_have_distinct_stable_identities():
+    b1 = Button("Open PR 1", action="open", variant="primary", url="https://github.com/a/b/pull/1")
+    b2 = Button("Open PR 2", action="open", variant="primary", url="https://github.com/a/b/pull/2")
+    p1 = Button("Item 1", action="select", variant="secondary", payload=("owner/repo", 1))
+    p2 = Button("Item 2", action="select", variant="secondary", payload=("owner/repo", 2))
+
+    g1 = Grid(40, 20)
+    Viewport(children=[b1, b2, p1, p2]).draw(g1, 0, 0, 20, 40)
+    t_b1 = g1.target_at(1, 5)
+    t_b2 = g1.target_at(4, 5)
+    t_p1 = g1.target_at(7, 3)
+    t_p2 = g1.target_at(10, 3)
+    assert t_b1 is not None and t_b2 is not None and t_b1.id != t_b2.id
+    assert t_p1 is not None and t_p2 is not None and t_p1.id != t_p2.id
+
+    # Redraw with buttons shifted down by a Message; semantic IDs remain identical.
+    g2 = Grid(40, 20)
+    Viewport(children=[Message("inserted"), b1, b2]).draw(g2, 0, 0, 20, 40)
+    t_b1_shifted = g2.target_at(2, 5)
+    t_b2_shifted = g2.target_at(5, 5)
+    assert t_b1_shifted is not None and t_b2_shifted is not None
+    assert t_b1_shifted.id == t_b1.id
+    assert t_b2_shifted.id == t_b2.id
+
+    tracker = TargetTracker()
+    # Press on b1, redraw, release on b2 -> must NOT activate b2.
+    assert tracker.handle_mouse(MouseEvent("press", 1, 5, 0), t_b1) is None
+    assert tracker.handle_mouse(MouseEvent("release", 5, 5, 0), t_b2_shifted) is None
+
+    # Press on b1, redraw, release on b1 -> activates b1.
+    assert tracker.handle_mouse(MouseEvent("press", 1, 5, 0), t_b1) is None
+    fired = tracker.handle_mouse(MouseEvent("release", 2, 5, 0), t_b1_shifted)
+    assert fired is not None and fired.target.link == "https://github.com/a/b/pull/1"
+
+
+def test_input_parser_expires_buffered_esc_before_new_bytes():
+    p = InputParser(esc_timeout=0.05)
+
+    # Arrival past the 50 ms deadline expires the lone Esc first, then parses 'r'.
+    assert p.feed(b"\x1b", 2.0) == []
+    assert p.feed(b"r", 2.1) == [KeyEvent("esc"), KeyEvent("r")]
+
+    # Arrival right at the deadline also expires the lone Esc first.
+    assert p.feed(b"\x1b", 3.0) == []
+    assert p.feed(b"r", 3.05) == [KeyEvent("esc"), KeyEvent("r")]
+
+    # Arrival before the 50 ms deadline joins the escape sequence.
+    assert p.feed(b"\x1b", 4.0) == []
+    assert p.feed(b"r", 4.04) == []
+    assert p.feed(b"\x1b", 5.0) == []
+    assert p.feed(b"[A", 5.04) == [KeyEvent("up")]
+
+
+def test_input_parser_malformed_utf8_preserves_subsequent_keys():
+    p = InputParser()
+
+    assert p.feed(b"\xf0q\x03", 1.0) == [KeyEvent("q"), KeyEvent("ctrl+c")]
+    assert p.next_deadline() is None
+
+    # Partial valid 4-byte prefix interrupted by ASCII key discards only the bad prefix.
+    assert p.feed(b"\xf0\x9f", 1.0) == []
+    assert p.feed(b"q", 1.01) == [KeyEvent("q")]
+
+    # Overlong prefix and invalid lead byte do not swallow following valid UTF-8 or keys.
+    assert p.feed(b"\xf0\x80q", 1.0) == [KeyEvent("q")]
+    assert p.feed(b"\xff\xe2\x9c\x93q", 1.0) == [KeyEvent("✓"), KeyEvent("q")]
+
+    # Valid split multi-byte UTF-8 still decodes intact.
+    assert p.feed(b"\xe2\x9c", 1.0) == []
+    assert p.feed(b"\x93", 1.01) == [KeyEvent("✓")]
+
+
+def test_viewport_scroll_anchor_preserves_wrapped_child_and_clamps():
+    state = ScrollState()
+    children = [
+        Message("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda"),
+        Message("ANCHOR-HERE"),
+        *[Message(f"row-{i:02d}") for i in range(20)],
+    ]
+    # At width 48 (usable 44), child 0 wraps to 2 rows, so ANCHOR-HERE is at row 2.
+    g_narrow = Grid(48, 6)
+    r_narrow = Viewport(children=children, scroll=state).draw(g_narrow, 0, 0, 6, 48)
+    assert children[0].measure(48) == 2
+    state.scroll_to(2, r_narrow)
+    g_narrow2 = Grid(48, 6)
+    Viewport(children=children, scroll=state).draw(g_narrow2, 0, 0, 6, 48)
+    assert "ANCHOR-HERE" in g_narrow2.plain_rows()[0]
+
+    # Resize to width 100 where child 0 wraps to 1 row: anchor keeps ANCHOR-HERE on row 0.
+    state.on_resize()
+    assert children[0].measure(100) == 1
+    g_wide = Grid(100, 6)
+    r_wide = Viewport(children=children, scroll=state).draw(g_wide, 0, 0, 6, 100)
+    assert "ANCHOR-HERE" in g_wide.plain_rows()[0]
+    assert state.offset == 1
+
+    # Scroll to bottom, grow height, verify stored offset is reconciled so Up moves immediately.
+    state.to_end(r_wide)
+    g_bottom = Grid(100, 6)
+    Viewport(children=children, scroll=state).draw(g_bottom, 0, 0, 6, 100)
+    assert state.offset == r_wide.max_scroll
+
+    state.on_resize()
+    g_tall = Grid(100, 16)
+    r_tall = Viewport(children=children, scroll=state).draw(g_tall, 0, 0, 16, 100)
+    assert state.offset == r_tall.max_scroll
+    assert state.step(-1, r_tall) is True
+    assert state.offset == r_tall.max_scroll - 1
+
+
+def test_page_footer_wraps_and_reserves_rows():
+    footer_text = "No browser on this host. Ctrl+click the button."
+    for cols, expected_footer_rows in ((36, 2), (48, 2), (120, 1)):
+        grid = Grid(cols, 12)
+        body_items = [Message(f"body-{i}") for i in range(10)]
+        page = Page(
+            header=Header(actions=[Button("Refresh", action="refresh", variant="secondary")]),
+            narrow=Viewport(children=body_items, region_id="main"),
+            wide=Columns(
+                left=Viewport(children=body_items, region_id="list"),
+                right=Viewport(children=[], region_id="detail"),
+            ),
+            footer=Message(footer_text, tone="warning"),
+        )
+        info = page.render(grid)
+        region = info.region("list" if cols >= 100 else "main")
+        assert region is not None
+        # Header (3) + gap (1) = 4 rows above body; footer reserves expected_footer_rows at bottom.
+        assert region.rows == 12 - 4 - expected_footer_rows
+        footer_slice = grid.plain_rows()[12 - expected_footer_rows :]
+        joined = " ".join(line.strip() for line in footer_slice)
+        assert joined == footer_text
+        assert "…" not in joined
+
+
+def test_columns_equal_half_width_and_divider_in_trailing_padding():
+    heading = "A" * 56
+    for focus, expected_div in (("list", "│"), ("detail", "┃")):
+        grid = Grid(120, 12)
+        page = Page(
+            header=Header(),
+            wide=Columns(
+                left=Viewport(children=[Heading(heading)], region_id="list"),
+                right=Viewport(children=[Heading(heading)], region_id="detail"),
+                focus=focus,
+            ),
+        )
+        info = page.render(grid)
+        left_reg = info.region("list")
+        right_reg = info.region("detail")
+        assert left_reg is not None and right_reg is not None
+        assert left_reg.cols == 60
+        assert right_reg.cols == 60
+        row = grid.plain_rows()[4]
+        # Left heading occupies cols 2..57, col 58 is padding, col 59 is divider, right occupies 62..117.
+        assert row[2:58] == heading
+        assert row[58] == " "
+        assert row[59] == expected_div
+        assert row[62:118] == heading
+        assert "…" not in row
+
+
+def test_terminal_failed_enter_rolls_back_tty_blocking_and_signals():
+    master, slave = pty.openpty()
+    try:
+        saved_termios = termios.tcgetattr(slave)
+        assert os.get_blocking(slave) is True
+        saved_term = signal.getsignal(signal.SIGTERM)
+
+        # Case 1: invalid output descriptor (EBADF). Create Terminal before closing
+        # out_fd so Terminal's own wake pipe cannot reuse the closed fd number.
+        temp_r, temp_w = os.pipe()
+        term = Terminal(in_fd=slave, out_fd=temp_w)
+        os.close(temp_r)
+        os.close(temp_w)
+        with pytest.raises(OSError) as exc_info, term:
+            pass
+        assert exc_info.value.errno == errno.EBADF
+        assert termios.tcgetattr(slave) == saved_termios
+        assert os.get_blocking(slave) is True
+        assert signal.getsignal(signal.SIGTERM) == saved_term
+        assert term._wake_r == -1 and term._wake_w == -1
+
+        # Case 2: valid out_fd that fails during ENTER_SCREEN write (BrokenPipeError).
+        pipe_r, pipe_w = os.pipe()
+        os.close(pipe_r)
+        try:
+            term2 = Terminal(in_fd=slave, out_fd=pipe_w)
+            with pytest.raises(BrokenPipeError), term2:
+                pass
+            assert termios.tcgetattr(slave) == saved_termios
+            assert os.get_blocking(slave) is True
+            assert signal.getsignal(signal.SIGTERM) == saved_term
+            assert term2._wake_r == -1 and term2._wake_w == -1
+        finally:
+            os.close(pipe_w)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_terminal_restore_after_master_close_cleans_signals_and_wake_pipe():
+    master, slave = pty.openpty()
+    saved_signals = {
+        sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGWINCH)
+    }
+    try:
+        term = Terminal(in_fd=slave, out_fd=slave)
+        term.enter()
+        assert signal.getsignal(signal.SIGTERM) != saved_signals[signal.SIGTERM]
+        # Closing the PTY master causes tcsetattr to raise termios.error(5, EIO).
+        os.close(master)
+        master = -1
+
+        term.restore()
+        for sig, prev in saved_signals.items():
+            assert signal.getsignal(sig) == prev
+        assert term._wake_r == -1 and term._wake_w == -1
+    finally:
+        if master >= 0:
+            os.close(master)
+        os.close(slave)
+
+
+def test_terminal_restore_write_is_bounded_and_restores_blocking():
+    master, slave = pty.openpty()
+    pipe_r, pipe_w = os.pipe()
+    os.set_blocking(pipe_w, False)
+    try:
+        saved_termios = termios.tcgetattr(slave)
+        term = Terminal(in_fd=slave, out_fd=pipe_w)
+        term.enter()
+        assert os.get_blocking(slave) is False
+
+        # Fill the output pipe after entry so EXIT_SCREEN hits BlockingIOError during restore.
+        with contextlib.suppress(BlockingIOError):
+            while True:
+                os.write(pipe_w, b"x" * 4096)
+
+        t0 = time.monotonic()
+        term.restore()
+        elapsed = time.monotonic() - t0
+        assert elapsed < 1.0
+        assert termios.tcgetattr(slave) == saved_termios
+        assert os.get_blocking(slave) is True
+
+        # Shared terminal fd (in_fd == out_fd) also restores its original blocking mode.
+        assert os.get_blocking(slave) is True
+        shared = Terminal(in_fd=slave, out_fd=slave)
+        with shared:
+            assert os.get_blocking(slave) is False
+        assert os.get_blocking(slave) is True
+        assert termios.tcgetattr(slave) == saved_termios
+    finally:
+        os.close(master)
+        os.close(slave)
+        os.close(pipe_r)
+        os.close(pipe_w)
+
+
+def test_loop_runs_on_stop_once_before_traceback_and_key_wait(monkeypatch):
+    in_r, in_w = os.pipe()
+    out_r, out_w = os.pipe()
+    os.set_blocking(in_r, False)
+    os.set_blocking(out_r, False)
+
+    order: list[str] = []
+    cancel = threading.Event()
+    worker_started = threading.Event()
+    stop_calls = 0
+    stderr_buf = io.StringIO()
+    monkeypatch.setattr("sys.stderr", stderr_buf)
+
+    class FailingApp:
+        def __init__(self) -> None:
+            self.worker: threading.Thread | None = None
+
+        def on_start(self, ctx: LoopContext) -> None:
+            def _run() -> None:
+                worker_started.set()
+                cancel.wait(5.0)
+
+            self.worker = threading.Thread(target=_run, daemon=True)
+            self.worker.start()
+            assert worker_started.wait(2.0)
+
+        def on_event(self, event: Event, ctx: LoopContext) -> None:
+            pass
+
+        def view(self, ctx: LoopContext) -> Page:
+            raise RuntimeError("boom-view")
+
+        def on_stop(self) -> None:
+            nonlocal stop_calls
+            stop_calls += 1
+            cancel.set()
+            if self.worker is not None:
+                self.worker.join(timeout=2.0)
+            # Traceback must not have been printed yet when on_stop runs.
+            assert "boom-view" not in stderr_buf.getvalue()
+            order.append("on_stop")
+
+    app = FailingApp()
+
+    def _wait_key() -> None:
+        assert app.worker is not None and not app.worker.is_alive()
+        assert stop_calls == 1
+        assert "RuntimeError: boom-view" in stderr_buf.getvalue()
+        order.append("wait_for_key")
+
+    try:
+        term = Terminal(in_fd=in_r, out_fd=out_w)
+        code = run_loop(app, terminal=term, wait_for_key=_wait_key)
+        assert code == 1
+        assert stop_calls == 1
+        assert order == ["on_stop", "wait_for_key"]
     finally:
         for fd in (in_r, in_w, out_r, out_w):
             os.close(fd)

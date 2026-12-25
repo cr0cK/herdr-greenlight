@@ -135,94 +135,107 @@ def run_loop(
     parser = InputParser()
     tracker = TargetTracker()
     prev_grid: Grid | None = None
+    stopped = False
+
+    def _stop_once() -> None:
+        nonlocal stopped
+        if not stopped:
+            stopped = True
+            app.on_stop()
 
     try:
-        with term:
-            cols, rows = term.size()
-            ctx = LoopContext(term, cols, rows)
-            app.on_start(ctx)
+        try:
+            with term:
+                cols, rows = term.size()
+                ctx = LoopContext(term, cols, rows)
+                app.on_start(ctx)
 
-            while ctx._running:
-                if term.stop_signal is not None:
-                    ctx.quit(128 + term.stop_signal)
-                    break
+                while ctx._running:
+                    if term.stop_signal is not None:
+                        ctx.quit(128 + term.stop_signal)
+                        break
 
-                if term.consume_resized():
-                    new_cols, new_rows = term.size()
-                    if (new_cols, new_rows) != (ctx.cols, ctx.rows):
-                        ctx.cols, ctx.rows = new_cols, new_rows
+                    if term.consume_resized():
+                        new_cols, new_rows = term.size()
+                        if (new_cols, new_rows) != (ctx.cols, ctx.rows):
+                            ctx.cols, ctx.rows = new_cols, new_rows
+                            ctx._dirty = True
+                            app.on_event(ResizeEvent(cols=new_cols, rows=new_rows), ctx)
+
+                    for result in ctx._pop_task_results():
                         ctx._dirty = True
-                        app.on_event(ResizeEvent(cols=new_cols, rows=new_rows), ctx)
-
-                for result in ctx._pop_task_results():
-                    ctx._dirty = True
-                    app.on_event(result, ctx)
+                        app.on_event(result, ctx)
+                        if not ctx._running:
+                            break
                     if not ctx._running:
                         break
-                if not ctx._running:
-                    break
 
-                now = time.monotonic()
-                for timer_event in ctx._pop_expired_timers(now):
-                    ctx._dirty = True
-                    app.on_event(timer_event, ctx)
+                    now = time.monotonic()
+                    for timer_event in ctx._pop_expired_timers(now):
+                        ctx._dirty = True
+                        app.on_event(timer_event, ctx)
+                        if not ctx._running:
+                            break
                     if not ctx._running:
                         break
-                if not ctx._running:
-                    break
 
-                for esc_event in parser.flush_expired(now):
-                    ctx._dirty = True
-                    app.on_event(esc_event, ctx)
+                    for esc_event in parser.flush_expired(now):
+                        ctx._dirty = True
+                        app.on_event(esc_event, ctx)
+                        if not ctx._running:
+                            break
                     if not ctx._running:
                         break
-                if not ctx._running:
-                    break
 
-                if ctx._dirty:
-                    ctx._dirty = False
-                    grid = Grid(ctx.cols, ctx.rows)
-                    page = app.view(ctx)
-                    ctx.frame = page.render(grid)
-                    ctx._grid = grid
-                    diff = grid.render_diff(prev_grid, no_color=term.no_color)
-                    if diff:
-                        term.write(diff)
-                    prev_grid = grid
+                    if ctx._dirty:
+                        ctx._dirty = False
+                        grid = Grid(ctx.cols, ctx.rows)
+                        page = app.view(ctx)
+                        ctx.frame = page.render(grid)
+                        ctx._grid = grid
+                        diff = grid.render_diff(prev_grid, no_color=term.no_color)
+                        if diff:
+                            term.write(diff)
+                        prev_grid = grid
 
-                deadlines = [d for d in (parser.next_deadline(), ctx._next_timer_deadline()) if d is not None]
-                timeout = None if not deadlines else max(0.0, min(deadlines) - time.monotonic())
-                input_ready, wake_ready = term.wait_readable(timeout)
-                if wake_ready:
-                    term.drain_wake()
-                if input_ready:
-                    try:
-                        raw = term.read_input()
-                    except EOFError:
-                        ctx.quit(0)
+                    if term.stop_signal is not None:
+                        ctx.quit(128 + term.stop_signal)
                         break
-                    if raw:
-                        now = time.monotonic()
-                        for parsed in parser.feed(raw, now):
-                            if isinstance(parsed, MouseEvent) and parsed.kind in ("press", "release"):
-                                hit = ctx._grid.target_at(parsed.row, parsed.col) if ctx._grid is not None else None
-                                target_ev = tracker.handle_mouse(parsed, hit)
-                                if target_ev is not None:
+
+                    deadlines = [d for d in (parser.next_deadline(), ctx._next_timer_deadline()) if d is not None]
+                    timeout = None if not deadlines else max(0.0, min(deadlines) - time.monotonic())
+                    input_ready, wake_ready = term.wait_readable(timeout)
+                    if wake_ready:
+                        term.drain_wake()
+                    if input_ready:
+                        try:
+                            raw = term.read_input()
+                        except EOFError:
+                            ctx.quit(0)
+                            break
+                        if raw:
+                            now = time.monotonic()
+                            for parsed in parser.feed(raw, now):
+                                if isinstance(parsed, MouseEvent) and parsed.kind in ("press", "release"):
+                                    hit = ctx._grid.target_at(parsed.row, parsed.col) if ctx._grid is not None else None
+                                    target_ev = tracker.handle_mouse(parsed, hit)
+                                    if target_ev is not None:
+                                        ctx._dirty = True
+                                        app.on_event(target_ev, ctx)
+                                else:
                                     ctx._dirty = True
-                                    app.on_event(target_ev, ctx)
-                            else:
-                                ctx._dirty = True
-                                app.on_event(parsed, ctx)
-                            if not ctx._running:
-                                break
+                                    app.on_event(parsed, ctx)
+                                if not ctx._running:
+                                    break
 
-            return ctx._exit_code
+                return ctx._exit_code
+        finally:
+            # Run application cleanup before printing a traceback or waiting for a key.
+            _stop_once()
     except Exception:
-        # Terminal context manager already restored the terminal before we print the error.
+        # Terminal and app cleanup have already run before printing the error.
         traceback.print_exc(file=sys.stderr)
         sys.stderr.flush()
         if wait_for_key is not None:
             wait_for_key()
         return 1
-    finally:
-        app.on_stop()

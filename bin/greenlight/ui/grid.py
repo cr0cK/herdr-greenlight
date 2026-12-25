@@ -43,6 +43,14 @@ class HitTarget:
 
 
 @dataclass(frozen=True)
+class ScrollAnchor:
+    """First visible child index and row inside that child."""
+
+    child: int = 0
+    row: int = 0
+
+
+@dataclass(frozen=True)
 class ViewportRegion:
     """Scrollable viewport rectangle recorded during rendering."""
 
@@ -54,9 +62,15 @@ class ViewportRegion:
     content_height: int
     scroll: int
     max_scroll: int
+    anchor: ScrollAnchor = ScrollAnchor()
 
     def contains(self, row: int, col: int) -> bool:
         return self.row <= row < self.row + self.rows and self.col <= col < self.col + self.cols
+
+
+def _is_plain_ascii_cell(cell: Cell) -> bool:
+    """True for a single printable ASCII character with unambiguous 1-cell width."""
+    return cell.width == 1 and len(cell.char) == 1 and 0x20 <= ord(cell.char) <= 0x7E
 
 
 def _clean_url(url: str) -> str:
@@ -320,7 +334,12 @@ class Grid:
                     cur_link = cell.link
 
                 out.append(cell.char)
-                cur_col += step
+                # Reposition explicitly after non-ASCII or multi-codepoint cells so an
+                # unexpected terminal width never shifts subsequent cells on the row.
+                if _is_plain_ascii_cell(cell):
+                    cur_col += step
+                else:
+                    cur_col = -1
                 c += step
 
         if not out:

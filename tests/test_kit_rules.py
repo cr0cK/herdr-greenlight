@@ -19,7 +19,7 @@ from greenlight.ui import (
     tokens,
 )
 
-ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\")
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\]8;;[^\x1b]*\x1b\\")
 SGR_SEQ_RE = re.compile(r"\x1b\[([0-9;]*)m")
 ALLOWED_THEME_SGR = frozenset({0, 1, 2, 3, 4, 7, 31, 32, 33, 34, 35, 36, 39, 49})
 
@@ -120,15 +120,22 @@ def test_rule1_fails_on_undersized_narrow_target():
 
 def test_rule2_messages_and_controls_keep_text_without_color():
     for tone in ("muted", "warning", "danger"):
+        expected = f"State: {tone}"
         grid = Grid(48, 20)
         page = Page(
             header=Header(actions=[Button("Refresh", action="refresh", variant="secondary")]),
-            narrow=Viewport(children=[Heading("Status"), Message(f"State: {tone}", tone=tone)]),
+            narrow=Viewport(children=[Heading("Status"), Message(expected, tone=tone)]),
         )
         page.render(grid)
-        assert_visible_text_present(grid.plain_rows(), f"Message({tone})")
+        # Body starts at row 4 (3-row header + 1 blank gap); row 4 is Heading, row 5 is Message.
+        message_rows = grid.plain_rows()[5:6]
+        assert_visible_text_present(message_rows, f"Message({tone})")
+        assert expected in message_rows[0]
+
         colored_plain = ANSI_ESCAPE_RE.sub("", grid.render_diff(None, no_color=False).decode("utf-8"))
         plain_no_color = ANSI_ESCAPE_RE.sub("", grid.render_diff(None, no_color=True).decode("utf-8"))
+        assert expected in colored_plain
+        assert expected in plain_no_color
         assert colored_plain == plain_no_color
 
 

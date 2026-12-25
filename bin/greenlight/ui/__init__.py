@@ -16,10 +16,11 @@ from greenlight.ui.components import (
     MessageGap,
     MessageTone,
     Page,
+    ScrollState,
     Viewport,
     layout_for,
 )
-from greenlight.ui.grid import ENTER_SCREEN, EXIT_SCREEN, Grid, HitTarget, ViewportRegion
+from greenlight.ui.grid import ENTER_SCREEN, EXIT_SCREEN, Grid, HitTarget, ScrollAnchor, ViewportRegion
 from greenlight.ui.text import display_width, sanitize, truncate_visible, wrap_text
 
 __all__ = [
@@ -40,6 +41,8 @@ __all__ = [
     "MessageGap",
     "MessageTone",
     "Page",
+    "ScrollAnchor",
+    "ScrollState",
     "Viewport",
     "ViewportRegion",
     "display_width",

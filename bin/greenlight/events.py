@@ -93,7 +93,20 @@ def _utf8_seq_len(lead: int) -> int:
         return 3
     if 0xF0 <= lead <= 0xF4:
         return 4
-    return 1
+    return 0
+
+
+def _valid_utf8_continuation(lead: int, index: int, byte: int) -> bool:
+    if index == 1:
+        if lead == 0xE0:
+            return 0xA0 <= byte <= 0xBF
+        if lead == 0xED:
+            return 0x80 <= byte <= 0x9F
+        if lead == 0xF0:
+            return 0x90 <= byte <= 0xBF
+        if lead == 0xF4:
+            return 0x80 <= byte <= 0x8F
+    return 0x80 <= byte <= 0xBF
 
 
 def _parse_sgr_mouse(params: bytes, final: int) -> MouseEvent | None:
@@ -161,9 +174,13 @@ class InputParser:
         return []
 
     def feed(self, data: bytes, now: float) -> list[KeyEvent | MouseEvent]:
-        if data:
-            self._buf.extend(data)
         events: list[KeyEvent | MouseEvent] = []
+        # Expire any pending escape sequence before appending newly arrived bytes.
+        if self._esc_deadline is not None and now >= self._esc_deadline:
+            events.extend(self.flush_expired(now))
+        if not data:
+            return events
+        self._buf.extend(data)
         self._esc_deadline = None
 
         while self._buf:
@@ -225,8 +242,22 @@ class InputParser:
                 continue
 
             seq_len = _utf8_seq_len(b0)
-            if len(self._buf) < seq_len:
-                break
+            if seq_len == 0:
+                del self._buf[0]
+                continue
+            if seq_len > 1:
+                invalid_at = -1
+                limit = min(len(self._buf), seq_len)
+                for idx in range(1, limit):
+                    if not _valid_utf8_continuation(b0, idx, self._buf[idx]):
+                        invalid_at = idx
+                        break
+                if invalid_at >= 0:
+                    # Drop only the malformed prefix so following keys are still parsed.
+                    del self._buf[:invalid_at]
+                    continue
+                if len(self._buf) < seq_len:
+                    break
             chunk = bytes(self._buf[:seq_len])
             del self._buf[:seq_len]
             try:

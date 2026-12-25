@@ -48,6 +48,9 @@ def _is_skin_tone(ch: str) -> bool:
 
 def _is_zero_width_extender(ch: str) -> bool:
     cp = ord(ch)
+    # Soft hyphen takes 1 cell in herdr 0.9.5, unlike other Cf characters.
+    if cp == 0x00AD:
+        return False
     if cp == 0x200D or 0xFE00 <= cp <= 0xFE0F or 0xE0100 <= cp <= 0xE01EF:
         return True
     if _is_skin_tone(ch):
@@ -58,12 +61,15 @@ def _is_zero_width_extender(ch: str) -> bool:
 def _base_char_width(ch: str) -> int:
     if _is_control_char(ch) or _is_zero_width_extender(ch):
         return 0
+    # Lone regional indicators take 2 cells in herdr 0.9.5.
+    if _is_regional_indicator(ch):
+        return 2
     return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
 
 
 def _is_emoji_like(ch: str) -> bool:
     cp = ord(ch)
-    if cp >= 0x1F000 or _is_regional_indicator(ch):
+    if cp >= 0x1F000 or _is_regional_indicator(ch) or cp in (0x2194, 0x2195):
         return True
     return unicodedata.category(ch) == "So" and cp >= 0x2000
 
@@ -90,15 +96,13 @@ def iter_graphemes(text: str) -> list[tuple[str, int]]:
             nxt = clean[i]
             if nxt == "\u200d":
                 i += 1
-                if i < n:
+                # UAX #29 GB11: ZWJ only joins emoji-like clusters with an emoji-like successor.
+                if emoji_cluster and i < n and _is_emoji_like(clean[i]):
                     joined = clean[i]
                     i += 1
                     if _is_regional_indicator(joined) and i < n and _is_regional_indicator(clean[i]):
                         i += 1
-                        emoji_cluster = True
-                    elif _is_emoji_like(joined):
-                        emoji_cluster = True
-                    if emoji_cluster and width > 0:
+                    if width > 0:
                         width = 2
                 continue
             if nxt == "\ufe0f":
@@ -109,8 +113,10 @@ def iter_graphemes(text: str) -> list[tuple[str, int]]:
                 continue
             if nxt == "\ufe0e":
                 i += 1
-                if width == 2 and unicodedata.east_asian_width(ch) not in ("W", "F"):
+                # Text presentation selector narrows default-wide emoji (e.g. ⌚︎) to 1 cell.
+                if width == 2 and _is_emoji_like(ch):
                     width = 1
+                    emoji_cluster = False
                 continue
             if _is_skin_tone(nxt):
                 i += 1

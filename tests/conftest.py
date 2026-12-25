@@ -46,6 +46,7 @@ class PtySession:
         self.master_fd, slave_fd = pty.openpty()
         _set_winsize(slave_fd, cols, rows)
         _set_winsize(self.master_fd, cols, rows)
+        self.initial_termios = termios.tcgetattr(self.master_fd)
         os.set_blocking(self.master_fd, False)
         self.buf = bytearray()
         try:
@@ -123,14 +124,36 @@ class PtySession:
             self.read_chunk(max(0.0, deadline - time.monotonic()))
         return bytes(self.buf[start_len:])
 
+    def termios_attrs(self) -> list:
+        return termios.tcgetattr(self.master_fd)
+
+    def is_raw(self) -> bool:
+        return not (self.termios_attrs()[3] & termios.ICANON)
+
+    def wait_raw(self, *, timeout: float = 5.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.is_raw():
+                return
+            self.read_chunk(0.01)
+            if self.proc.poll() is not None:
+                break
+        assert self.is_raw(), f"PTY never entered raw mode; captured={bytes(self.buf)!r}"
+
+    def close_master(self) -> None:
+        if self.master_fd >= 0:
+            fd = self.master_fd
+            self.master_fd = -1
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
     def close(self) -> None:
         if self.proc.poll() is None:
             with contextlib.suppress(OSError):
                 self.proc.kill()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.proc.wait(timeout=2)
-        with contextlib.suppress(OSError):
-            os.close(self.master_fd)
+        self.close_master()
 
 
 @pytest.fixture

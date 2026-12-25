@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+import select
 import signal
 import sys
+import time
+from pathlib import Path
 
 from conftest import BIN_DIR, GL_SCRIPT
 from greenlight.ui.grid import ENTER_SCREEN, EXIT_SCREEN
@@ -19,37 +22,103 @@ def test_pty_restore_after_q(spawn_pty):
     assert b"Greenlight" in out
     assert b"Refresh" in out
     assert b"Settings" not in out
+    assert pty.is_raw()
 
     pty.send(b"q")
     assert pty.wait_exit() == 0
     assert EXIT_SCREEN in bytes(pty.buf)
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_restore_after_ctrl_c(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
     pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    assert pty.is_raw()
 
     pty.send(b"\x03")
     assert pty.wait_exit() == 0
     assert EXIT_SCREEN in bytes(pty.buf)
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_restore_after_sigterm(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
     pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    assert pty.is_raw()
 
     pty.send_signal(signal.SIGTERM)
     assert pty.wait_exit() == 128 + signal.SIGTERM
     assert EXIT_SCREEN in bytes(pty.buf)
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_restore_after_sighup(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
     pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    assert pty.is_raw()
 
     pty.send_signal(signal.SIGHUP)
     assert pty.wait_exit() == 128 + signal.SIGHUP
     assert EXIT_SCREEN in bytes(pty.buf)
+    assert pty.termios_attrs() == pty.initial_termios
+
+
+def test_pty_restore_after_master_close(spawn_pty):
+    pty = spawn_pty(cols=48, rows=40)
+    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    assert pty.is_raw()
+
+    pty.close_master()
+    code = pty.proc.wait(timeout=3.0)
+    assert code in (0, 128 + signal.SIGHUP)
+
+
+def test_pty_sigterm_with_full_output_buffer_exits_and_restores(spawn_pty, tmp_path: Path):
+    flood_flag = tmp_path / "flood.flag"
+    script = (
+        f"import sys\nsys.path.insert(0, {str(BIN_DIR)!r})\n"
+        "from greenlight.events import ResizeEvent, TimerEvent\n"
+        "from greenlight.loop import run_loop\n"
+        "from greenlight.ui import Header, Message, Page, Viewport\n"
+        "class FloodApp:\n"
+        "    def __init__(self): self.tick = 0\n"
+        "    def on_start(self, ctx): pass\n"
+        "    def on_stop(self): pass\n"
+        "    def on_event(self, ev, ctx):\n"
+        "        if isinstance(ev, ResizeEvent) and ev.cols >= 300:\n"
+        "            self.tick = 1\n"
+        "            ctx.set_timer('flood', 0.002, repeat=True)\n"
+        "        elif isinstance(ev, TimerEvent):\n"
+        "            self.tick += 1\n"
+        "    def view(self, ctx):\n"
+        "        if self.tick == 0:\n"
+        "            return Page(header=Header(), narrow=Viewport(children=[Message('READY')]))\n"
+        f"        if self.tick == 1: open({str(flood_flag)!r}, 'w').write('1')\n"
+        "        ch = chr(65 + (self.tick % 26))\n"
+        "        line = (ch * 140) + (' ' + ch * 140)\n"
+        "        items = [Message(line) for _ in range(116)]\n"
+        "        return Page(header=Header(), narrow=Viewport(children=items))\n"
+        "sys.exit(run_loop(FloodApp()))\n"
+    )
+    # Start small so Frame 0 drains cleanly, then stop reading and flood at 300x120.
+    pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=10)
+    pty.wait_for(lambda b: b"READY" in b)
+    assert pty.is_raw()
+
+    pty.resize(300, 120)
+    deadline = time.monotonic() + 3.0
+    while not flood_flag.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert flood_flag.exists()
+    ready, _, _ = select.select([pty.master_fd], [], [], 2.0)
+    assert ready, "expected unread output backed up in PTY buffer"
+
+    t0 = time.monotonic()
+    pty.send_signal(signal.SIGTERM)
+    code = pty.proc.wait(timeout=3.0)
+    assert time.monotonic() - t0 < 2.0
+    assert code == 128 + signal.SIGTERM
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_restore_after_exception(spawn_pty):
@@ -78,30 +147,55 @@ def test_pty_restore_after_exception(spawn_pty):
     assert out.index(EXIT_SCREEN) < out.index(b"RuntimeError: boom-test")
     # Process stays open waiting for a key so a popup does not vanish with the error.
     assert pty.proc.poll() is None
+    pty.wait_raw()
     pty.send(b" ")
     assert pty.wait_exit() == 1
+    assert pty.termios_attrs() == pty.initial_termios
+
+
+def test_pty_sigterm_during_exception_wait_for_key_restores_tty_and_ran_on_stop(spawn_pty, tmp_path: Path):
+    stop_log = tmp_path / "stop.log"
+    script = (
+        f"import sys\nsys.path.insert(0, {str(BIN_DIR)!r})\n"
+        "import importlib.util\n"
+        f"spec = importlib.util.spec_from_file_location('gl', {str(GL_SCRIPT)!r})\n"
+        "gl = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(gl)\n"
+        "from greenlight.events import KeyEvent\n"
+        "from greenlight.loop import run_loop\n"
+        "from greenlight.ui import Header, Message, Page, Viewport\n"
+        "class CrashApp:\n"
+        "    def on_start(self, ctx): pass\n"
+        "    def on_stop(self):\n"
+        f"        open({str(stop_log)!r}, 'a').write('stopped\\n')\n"
+        "    def on_event(self, ev, ctx):\n"
+        "        if isinstance(ev, KeyEvent) and ev.key == 'x': raise RuntimeError('boom-sigterm')\n"
+        "    def view(self, ctx):\n"
+        "        return Page(header=Header(), narrow=Viewport(children=[Message('ready')]))\n"
+        "sys.exit(run_loop(CrashApp(), wait_for_key=gl.wait_for_key))\n"
+    )
+    pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=20)
+    pty.wait_for(lambda b: b"ready" in b)
+    pty.send(b"x")
+    pty.wait_for(lambda b: b"RuntimeError: boom-sigterm" in b)
+    # on_stop must already have run once before the error prompt waits for a key.
+    assert stop_log.read_text(encoding="utf-8") == "stopped\n"
+    pty.wait_raw()
+
+    pty.send_signal(signal.SIGTERM)
+    assert pty.wait_exit() == 1
+    assert pty.termios_attrs() == pty.initial_termios
+    assert stop_log.read_text(encoding="utf-8") == "stopped\n"
 
 
 def test_pty_both_arrow_forms_and_wheel_scroll(spawn_pty):
+    # Drive the real MonitorApp with long content so scrolling regressions cannot hide.
     script = (
         f"import sys\nsys.path.insert(0, {str(BIN_DIR)!r})\n"
-        "from greenlight.events import KeyEvent, MouseEvent\n"
+        "from greenlight.app import MonitorApp\n"
         "from greenlight.loop import run_loop\n"
-        "from greenlight.ui import Header, Message, Page, Viewport\n"
-        "class ScrollApp:\n"
-        "    def __init__(self): self.off = 0\n"
-        "    def on_start(self, ctx): pass\n"
-        "    def on_stop(self): pass\n"
-        "    def on_event(self, ev, ctx):\n"
-        "        if isinstance(ev, KeyEvent):\n"
-        "            if ev.key == 'q': ctx.quit(0)\n"
-        "            elif ev.key == 'down': self.off += 1\n"
-        "            elif ev.key == 'up': self.off = max(0, self.off - 1)\n"
-        "        elif isinstance(ev, MouseEvent) and ev.kind == 'wheel_down': self.off += 1\n"
-        "    def view(self, ctx):\n"
-        "        items = [Message(f'{chr(65 + i % 26) * 4}{i:02d}') for i in range(30)]\n"
-        "        return Page(header=Header(), narrow=Viewport(children=items, offset=self.off))\n"
-        "sys.exit(run_loop(ScrollApp()))\n"
+        "from greenlight.ui import Message\n"
+        "items = [Message(f'{chr(65 + i % 26) * 4}{i:02d}') for i in range(30)]\n"
+        "sys.exit(run_loop(MonitorApp(items=items)))\n"
     )
     pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=12)
     pty.wait_for(lambda b: b"AAAA00" in b and b"HHHH07" in b)
@@ -128,6 +222,55 @@ def test_pty_both_arrow_forms_and_wheel_scroll(spawn_pty):
 
     pty.send(b"q")
     assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
+
+
+def test_pty_monitor_app_resize_keeps_anchor_and_clamps_offset(spawn_pty):
+    script = (
+        f"import sys\nsys.path.insert(0, {str(BIN_DIR)!r})\n"
+        "from greenlight.app import MonitorApp\n"
+        "from greenlight.loop import run_loop\n"
+        "from greenlight.ui import Message\n"
+        "items = [\n"
+        "    Message('alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi'),\n"
+        "    *[Message(f'ITEM-{i:02d}') for i in range(1, 26)],\n"
+        "]\n"
+        "sys.exit(run_loop(MonitorApp(items=items)))\n"
+    )
+    pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=10)
+    # At 48x10, body is 6 rows; child 0 wraps to 2 rows, so ITEM-01..ITEM-04 show initially.
+    pty.wait_for(lambda b: b"ITEM-04" in b)
+
+    # Scroll down 9 rows: row 0 becomes ITEM-08 (child 8), revealing through ITEM-13.
+    pty.clear_buffer()
+    pty.send(b"\x1b[B" * 9)
+    pty.wait_for(lambda b: b"ITEM-08" in b and b"13" in b)
+
+    # Resize from 48x10 to 100x10 (narrow -> wide): ITEM-08 must stay in view, NOT reset to ITEM-01.
+    pty.clear_buffer()
+    pty.resize(100, 10)
+    wide = pty.wait_for(lambda b: "│".encode() in b and b"ITEM-08" in b)
+    assert b"ITEM-01" not in wide
+
+    # Jump to End (max_scroll at 100x10), then grow height to 100x20.
+    pty.clear_buffer()
+    pty.send(b"\x1b[F")
+    pty.wait_for(lambda b: b"25" in b)
+
+    pty.clear_buffer()
+    pty.resize(100, 20)
+    # At 100x20, body is 16 rows; max_scroll shows ITEM-10..ITEM-25.
+    grown = pty.wait_for(lambda b: b"ITEM-10" in b and b"ITEM-25" in b)
+    assert b"ITEM-09" not in grown
+
+    # A single Up must immediately reveal ITEM-09 (stored offset was clamped on resize).
+    pty.clear_buffer()
+    pty.send(b"\x1b[A")
+    pty.wait_for(lambda b: b"09" in b)
+
+    pty.send(b"q")
+    assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_lone_esc_closes_plugin(spawn_pty):
@@ -137,6 +280,7 @@ def test_pty_lone_esc_closes_plugin(spawn_pty):
     pty.send(b"\x1b")
     assert pty.wait_exit() == 0
     assert EXIT_SCREEN in bytes(pty.buf)
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_press_released_elsewhere_does_nothing(spawn_pty):
@@ -175,6 +319,7 @@ def test_pty_press_released_elsewhere_does_nothing(spawn_pty):
 
     pty.send(b"q")
     assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_resize_across_100_columns(spawn_pty):
@@ -194,6 +339,7 @@ def test_pty_resize_across_100_columns(spawn_pty):
 
     pty.send(b"q")
     assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_too_small_and_36_columns(spawn_pty):
@@ -213,6 +359,7 @@ def test_pty_too_small_and_36_columns(spawn_pty):
 
     pty.send(b"q")
     assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_no_color(spawn_pty):
@@ -231,6 +378,7 @@ def test_pty_no_color(spawn_pty):
 
     pty.send(b"q")
     assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_wide_char_cut_at_edge_and_escape_in_text_as_plain(spawn_pty):
@@ -263,6 +411,7 @@ def test_pty_wide_char_cut_at_edge_and_escape_in_text_as_plain(spawn_pty):
 
     pty.send(b"q")
     assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_no_byte_written_when_nothing_changed(spawn_pty):
@@ -276,6 +425,7 @@ def test_pty_no_byte_written_when_nothing_changed(spawn_pty):
 
     pty.send(b"q")
     assert pty.wait_exit() == 0
+    assert pty.termios_attrs() == pty.initial_termios
 
 
 def test_pty_old_python_notice_waits_for_key(spawn_pty):
@@ -288,5 +438,23 @@ def test_pty_old_python_notice_waits_for_key(spawn_pty):
     pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=12)
     pty.wait_for(lambda b: b"Greenlight needs Python 3.10 or later." in b)
     assert pty.proc.poll() is None
+    pty.wait_raw()
     pty.send(b"q")
     assert pty.wait_exit() == 1
+    assert pty.termios_attrs() == pty.initial_termios
+
+
+def test_pty_sigterm_during_old_python_wait_for_key_restores_tty(spawn_pty):
+    script = (
+        "import importlib.util, sys; "
+        f"spec = importlib.util.spec_from_file_location('gl', {str(GL_SCRIPT)!r}); "
+        "gl = importlib.util.module_from_spec(spec); spec.loader.exec_module(gl); "
+        "sys.exit(0 if gl.check_python_version((3, 9)) else 1)"
+    )
+    pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=12)
+    pty.wait_for(lambda b: b"Greenlight needs Python 3.10 or later." in b)
+    pty.wait_raw()
+
+    pty.send_signal(signal.SIGTERM)
+    assert pty.wait_exit() == 1
+    assert pty.termios_attrs() == pty.initial_termios

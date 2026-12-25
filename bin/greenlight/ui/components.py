@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from greenlight.ui.grid import Grid, HitTarget, ViewportRegion
+from greenlight.ui.grid import Grid, HitTarget, ScrollAnchor, ViewportRegion
 from greenlight.ui.text import display_width, truncate_visible, wrap_text
 from greenlight.ui.tokens import (
     ACTION_GAP,
@@ -19,7 +19,6 @@ from greenlight.ui.tokens import (
     DIVIDER_ACTIVE_CHAR,
     DIVIDER_CHAR,
     DIVIDER_WIDTH,
-    FOOTER_ROWS,
     GAP_NONE,
     GAP_ROW,
     HALF_BOTTOM_CHAR,
@@ -78,6 +77,13 @@ class FrameInfo:
         return None
 
 
+def _semantic_key(value: Any) -> str:
+    if isinstance(value, dict):
+        items = ", ".join(f"{k!r}: {_semantic_key(v)}" for k, v in sorted(value.items(), key=lambda kv: repr(kv[0])))
+        return "{" + items + "}"
+    return repr(value)
+
+
 @dataclass(frozen=True)
 class Button:
     """Interactive control: primary (3-row Open on GitHub) or secondary (header/action)."""
@@ -90,7 +96,11 @@ class Button:
     target_id: str | None = None
 
     def _id(self) -> str:
-        return self.target_id or f"button:{self.action}"
+        if self.target_id is not None:
+            return self.target_id
+        if self.payload is None and not self.url:
+            return f"button:{self.action}"
+        return f"button:{self.action!r}:payload={_semantic_key(self.payload)}:url={self.url!r}"
 
     def measure(self, width: int) -> int:
         if self.variant == "primary":
@@ -335,10 +345,72 @@ class Message:
         extra = GAP_ROW if self.gap == "row" else GAP_NONE
         return len(lines) + extra
 
-    def draw_footer(self, grid: Grid, row: int, width: int) -> None:
-        usable = max(1, width - 2 * INSET_X)
-        line = truncate_visible(self.text, usable)
-        grid.put_text(row, INSET_X, line, style=style_for(self.tone), max_width=usable)
+
+def _anchor_for_offset(heights: Sequence[int], offset: int) -> ScrollAnchor:
+    y = 0
+    for idx, h in enumerate(heights):
+        if h <= 0:
+            continue
+        if offset < y + h:
+            return ScrollAnchor(child=idx, row=offset - y)
+        y += h
+    if heights:
+        last = len(heights) - 1
+        return ScrollAnchor(child=last, row=max(0, heights[last] - 1))
+    return ScrollAnchor()
+
+
+class ScrollState:
+    """Track scroll offset and content anchor for a scrollable column across resizes."""
+
+    def __init__(self) -> None:
+        self.offset: int = 0
+        self.anchor: ScrollAnchor = ScrollAnchor()
+        self._use_anchor: bool = False
+
+    def step(self, delta: int, region: ViewportRegion | None) -> bool:
+        if region is None:
+            return False
+        base = min(self.offset, region.max_scroll)
+        return self.scroll_to(base + delta, region)
+
+    def page(self, direction: int, region: ViewportRegion | None) -> bool:
+        if region is None:
+            return False
+        return self.step(direction * max(1, region.rows), region)
+
+    def to_start(self) -> bool:
+        changed = self.offset != 0 or self._use_anchor
+        self.offset = 0
+        self.anchor = ScrollAnchor()
+        self._use_anchor = False
+        return changed
+
+    def to_end(self, region: ViewportRegion | None) -> bool:
+        if region is None:
+            return False
+        return self.scroll_to(region.max_scroll, region)
+
+    def scroll_to(self, target: int, region: ViewportRegion | None) -> bool:
+        if region is None:
+            return False
+        clamped = max(0, min(target, region.max_scroll))
+        changed = clamped != self.offset or self._use_anchor
+        self.offset = clamped
+        self._use_anchor = False
+        return changed
+
+    def on_resize(self) -> None:
+        """Restore the first visible child and row on the next layout pass."""
+        self._use_anchor = True
+
+    def sync(self, region: ViewportRegion | None) -> None:
+        """Reconcile stored scroll state with what the viewport clamped."""
+        if region is None:
+            return
+        self.offset = region.scroll
+        self.anchor = region.anchor
+        self._use_anchor = False
 
 
 @dataclass(frozen=True)
@@ -347,6 +419,8 @@ class Viewport:
 
     children: Sequence[Component] = ()
     offset: int = 0
+    anchor: ScrollAnchor | None = None
+    scroll: ScrollState | None = None
     region_id: str = "main"
 
     def draw(self, grid: Grid, row: int, col: int, height: int, width: int) -> ViewportRegion:
@@ -355,17 +429,31 @@ class Viewport:
             grid.register_region(region)
             return region
 
-        content_height = sum(child.measure(width) for child in self.children)
+        heights = [child.measure(width) for child in self.children]
+        content_height = sum(heights)
         max_scroll = max(0, content_height - height)
-        scroll = max(0, min(self.offset, max_scroll))
+
+        active_anchor = self.scroll.anchor if (self.scroll is not None and self.scroll._use_anchor) else self.anchor
+        if active_anchor is not None and heights:
+            idx = max(0, min(active_anchor.child, len(heights) - 1))
+            child_start = sum(heights[:idx])
+            in_child = max(0, min(active_anchor.row, max(0, heights[idx] - 1)))
+            requested = child_start + in_child
+        elif self.scroll is not None:
+            requested = self.scroll.offset
+        else:
+            requested = self.offset
+
+        scroll_pos = max(0, min(requested, max_scroll))
+        resolved_anchor = _anchor_for_offset(heights, scroll_pos)
 
         if content_height > 0:
             virtual = Grid(width, content_height)
             y = 0
             for child in self.children:
                 y += child.draw(virtual, y, 0, width)
-            visible_rows = min(height, content_height - scroll)
-            grid.blit(virtual, row, col, src_row=scroll, src_col=0, rows=visible_rows, cols=width)
+            visible_rows = min(height, content_height - scroll_pos)
+            grid.blit(virtual, row, col, src_row=scroll_pos, src_col=0, rows=visible_rows, cols=width)
 
         region = ViewportRegion(
             id=self.region_id,
@@ -374,10 +462,13 @@ class Viewport:
             rows=height,
             cols=width,
             content_height=content_height,
-            scroll=scroll,
+            scroll=scroll_pos,
             max_scroll=max_scroll,
+            anchor=resolved_anchor,
         )
         grid.register_region(region)
+        if self.scroll is not None:
+            self.scroll.sync(region)
         return region
 
 
@@ -390,16 +481,16 @@ class Columns:
     focus: FocusSide = "list"
 
     def draw(self, grid: Grid, row: int, col: int, height: int, width: int) -> None:
-        left_total = width // 2
-        right_width = width - left_total
-        left_inner = max(0, left_total - DIVIDER_WIDTH)
-        self.left.draw(grid, row, col, height, left_inner)
-        divider_col = col + left_total - DIVIDER_WIDTH
+        left_width = width // 2
+        right_width = width - left_width
+        self.left.draw(grid, row, col, height, left_width)
+        # Draw the divider on the last cell of the list's 2-cell trailing padding.
+        divider_col = col + left_width - DIVIDER_WIDTH
         if self.focus == "detail":
             grid.fill_rect(row, divider_col, height, DIVIDER_WIDTH, DIVIDER_ACTIVE_CHAR, style=style_for("accent"))
         else:
             grid.fill_rect(row, divider_col, height, DIVIDER_WIDTH, DIVIDER_CHAR, style=style_for("muted"))
-        self.right.draw(grid, row, col + left_total, height, right_width)
+        self.right.draw(grid, row, col + left_width, height, right_width)
 
 
 @dataclass(frozen=True)
@@ -424,8 +515,9 @@ class Page:
 
         self.header.draw(grid, grid.cols)
         body_top = HEADER_ROWS + HEADER_GAP
-        footer_h = FOOTER_ROWS if self.footer is not None else 0
-        body_height = max(0, grid.rows - body_top - footer_h)
+        avail_rows = max(0, grid.rows - body_top)
+        footer_h = min(avail_rows, self.footer.measure(grid.cols)) if self.footer is not None else 0
+        body_height = max(0, avail_rows - footer_h)
 
         if layout == "wide" and self.wide is not None:
             self.wide.draw(grid, body_top, 0, body_height, grid.cols)
@@ -434,7 +526,7 @@ class Page:
             if viewport is not None:
                 viewport.draw(grid, body_top, 0, body_height, grid.cols)
 
-        if self.footer is not None and grid.rows > body_top:
-            self.footer.draw_footer(grid, grid.rows - 1, grid.cols)
+        if self.footer is not None and footer_h > 0:
+            self.footer.draw(grid, body_top + body_height, 0, grid.cols)
 
         return FrameInfo(layout=layout, regions=tuple(grid.regions))

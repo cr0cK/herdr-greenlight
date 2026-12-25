@@ -105,3 +105,90 @@ def test_design_system_folder_is_exempt(tmp_path: Path):
     ui_comp = repo / check_ui.DESIGN_SYSTEM_DIR / "sample.py"
     ui_comp.write_text('ESC = "\\x1b[0m"\nGLYPH = "─"\nWIDTH = 24\n', encoding="utf-8")
     assert check_ui.check_repository(repo) == []
+
+
+def test_positional_layout_arguments_fail_and_valid_calls_pass(tmp_path: Path):
+    bad = _write_fake_repo(
+        tmp_path / "bad",
+        "\n".join(
+            [
+                'Message("x").draw(grid, 4, 2, 32)',
+                'Message("x").measure(32)',
+                "Grid(48, 20)",
+            ]
+        )
+        + "\n",
+    )
+    breaches = check_ui.check_repository(bad)
+    assert breaches
+    assert all(b.kind == "layout-number" for b in breaches)
+    assert len(breaches) == 6
+
+    good = _write_fake_repo(
+        tmp_path / "good",
+        "\n".join(
+            [
+                "page.render(grid)",
+                "Grid(ctx.cols, ctx.rows)",
+                "items = list(range(4, 32))",
+            ]
+        )
+        + "\n",
+    )
+    assert check_ui.check_repository(good) == []
+
+
+def test_qualified_style_references_fail_and_non_style_attrs_pass(tmp_path: Path):
+    bad = _write_fake_repo(
+        tmp_path / "bad",
+        "\n".join(
+            [
+                's1 = tokens.ROLE_STYLES["accent"]',
+                "s2 = ui.tokens.ANSI_RED",
+                "s3 = tokens.DEFAULT_STYLE",
+            ]
+        )
+        + "\n",
+    )
+    kinds = [b.kind for b in check_ui.check_repository(bad)]
+    assert kinds == ["color-or-attribute", "color-or-attribute", "color-or-attribute"]
+
+    good = _write_fake_repo(
+        tmp_path / "good",
+        "\n".join(
+            [
+                'msg = Message("ok", tone="muted")',
+                "mode = ctx.frame.layout",
+            ]
+        )
+        + "\n",
+    )
+    assert check_ui.check_repository(good) == []
+
+
+def test_scoped_reverse_keyword_allows_sorting_and_rejects_ui_calls(tmp_path: Path):
+    good = _write_fake_repo(
+        tmp_path / "good",
+        "\n".join(
+            [
+                "ordered = sorted(prs, key=updated, reverse=True)",
+                "prs.sort(key=updated, reverse=True)",
+            ]
+        )
+        + "\n",
+    )
+    assert check_ui.check_repository(good) == []
+
+    bad = _write_fake_repo(
+        tmp_path / "bad",
+        "\n".join(
+            [
+                'Message("x", reverse=True)',
+                'Button("Open", action="open", reverse=True)',
+                "comp.draw(grid, reverse=True)",
+            ]
+        )
+        + "\n",
+    )
+    kinds = [b.kind for b in check_ui.check_repository(bad)]
+    assert kinds == ["color-or-attribute", "color-or-attribute", "color-or-attribute"]

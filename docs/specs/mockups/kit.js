@@ -64,7 +64,7 @@
       'x-page': {
         summary: 'Forty terminal rows with a fixed header',
         source: 'bin/greenlight/ui/components.py#Page',
-        note: 'Adapts to any terminal size; shows Too small under 36x10 and switches to wide at 100 columns.',
+        note: 'Adapts to any terminal size; shows Too small under 36x10, switches to wide at 100 columns, and wraps Page.footer like Message while reserving all rows it needs at the bottom.',
         attrs: { layout: ['narrow', 'wide'] },
         css: `:host { width: calc(48 * var(--cell)); height: calc(40 * var(--row));
           overflow: hidden; background: var(--bg); }
@@ -91,7 +91,7 @@
       'x-button': {
         summary: 'Header action, setting adjustment or Open on GitHub',
         source: 'bin/greenlight/ui/components.py#Button',
-        note: 'Three rows of target. Open on GitHub looks two rows tall: half blocks fill half of the first and last.',
+        note: 'Three rows of target. Open on GitHub looks two rows tall: half blocks fill half of the first and last. Default target identity derives from action plus payload and url.',
         attrs: { variant: ['primary', 'secondary'], size: ['standard'] },
         sample: 'Open on GitHub',
         css: `:host { display: grid; place-items: center; height: calc(3 * var(--row));
@@ -105,7 +105,7 @@
       'x-columns': {
         summary: 'List and quota/detail panes with independent clipping',
         source: 'bin/greenlight/ui/components.py#Columns',
-        note: 'Splits any width >= 100 into two equal columns with a focus-aware divider.',
+        note: 'Splits any width >= 100 into two equal half-width viewports with the divider drawn on the last cell of the list trailing padding; the mockup footer attribute maps to Page.footer, which wraps and reserves its measured rows at the bottom.',
         attrs: { focus: ['list', 'detail'], footer: ['absent', 'present'] },
         html: '<div><slot name="list"></slot></div><aside><slot></slot></aside>',
         css: `:host { display: grid; grid-template-columns: repeat(2, calc(60 * var(--cell)));
@@ -122,7 +122,7 @@
         summary: 'Scrollable page below the header',
         source: 'bin/greenlight/ui/components.py#Viewport',
         attrs: { offset: ['0', '9', '10'] },
-        note: 'Offset counts rows already scrolled out of view; in code it is any non-negative integer.',
+        note: 'Offset counts rows scrolled out of view; ScrollState tracks the first visible child and row (ScrollAnchor) across resizes and reconciles clamped offsets.',
         html: '<div><slot></slot></div>',
         css: `:host { overflow: hidden; }
           :host([offset="9"]) div { margin-top: calc(-9 * var(--row)); }
@@ -150,7 +150,7 @@
       'x-wide-char': {
         summary: 'Double-width terminal character',
         source: 'bin/greenlight/ui/text.py#display_width',
-        note: 'Measured per grapheme cluster; wide characters occupy two cells in Grid.',
+        note: 'Measured per grapheme cluster matching herdr (lone regional indicator = 2, default-wide emoji + U+FE0E = 1, soft hyphen = 1, emoji-only ZWJ joining); Grid repositions the cursor after non-plain-ASCII cells.',
         sample: '雪',
         css: ':host { display: inline-block; width: calc(2 * var(--cell)); vertical-align: top; }',
       },

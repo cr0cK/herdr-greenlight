@@ -1,6 +1,6 @@
 # herdr-greenlight
 
-A [herdr](https://github.com/cr0cK/herdr) plugin that shows your open pull requests with their CI
+A [herdr](https://herdr.dev) plugin that shows your open pull requests with their CI
 status and your coding agents' quotas in one terminal screen, on the desktop and on the phone.
 
 ## Install
