@@ -10,6 +10,7 @@ from greenlight.config import ConfigResult, config_path_from_env, load_config, v
 from greenlight.events import KeyEvent, MouseEvent, ResizeEvent, TargetEvent, TaskResult, TimerEvent
 from greenlight.gh import fetch_repositories
 from greenlight.process import ProcessTracker
+from greenlight.quota_monitor import FILENAME as QUOTAS_FILENAME
 from greenlight.store import PRS_FILENAME, save_pr_snapshot
 from screen_dump import _render_app, sample_snapshot
 from test_io import _RecordingCtx
@@ -456,3 +457,113 @@ def test_selection_bar_always_in_wide_and_after_a_key_on_a_phone(isolated_env):
     keys(app, ctx, "down")
     assert "▌ [x] Oak" in screen(app)
     app.on_stop()
+
+
+def resize(app, ctx, cols, rows):
+    ctx.cols, ctx.rows = cols, rows
+    app.on_event(ResizeEvent(cols, rows), ctx)
+
+
+def test_too_small_settings_change_nothing(isolated_env):
+    app, ctx, path, _ = launch(isolated_env, {"order": ["Oak"]})
+    task(app, ctx, "repositories")
+    keys(app, ctx, "down")
+    resize(app, ctx, 30, 8)
+    keys(app, ctx, "space", "+", "s")
+    assert not app._settings_queue.pending and json.loads(path.read_text()) == {"order": ["Oak"]}
+    keys(app, ctx, "esc")
+    assert not ctx._running
+    app.on_stop()
+
+
+@pytest.mark.parametrize(("nodes", "listed"), [("[null]", True), ("[null,{}]", False)])
+def test_search_with_only_refused_pull_requests_is_an_empty_list(isolated_env, nodes, listed):
+    _write_exe(
+        Path(isolated_env["PATH"]) / "gh",
+        'print(\'{"data":{"viewer":{"login":"oak"},"search":{"nodes":'
+        + nodes
+        + '}},"errors":[{"message":"SAML"}]}\')\nraise SystemExit(1)',
+    )
+    answer = fetch_repositories(ProcessTracker(), "@me", isolated_env, 5)
+    assert not answer.names and (answer.error is None) == listed and (answer.viewer == "oak") == listed
+
+
+def test_wheel_scrolls_wide_settings_from_the_empty_side(isolated_env):
+    app, ctx, _, _ = launch(isolated_env, {"order": [f"Team{i}" for i in range(20)]})
+    resize(app, ctx, 120, 12)
+    app.on_event(MouseEvent("wheel_down", 6, 100), ctx)
+    assert app.settings.scroll.offset == 1
+    grid, _ = _render_app(app, 120, 12)
+    assert all(t.col + t.cols <= 60 for t in grid.targets if t.row > 3)
+    app.on_stop()
+
+
+@pytest.mark.parametrize("cols", [48, 120])
+def test_loading_after_filter_change_has_no_old_age_and_keeps_the_warning(isolated_env, cols):
+    app, ctx, _, _ = launch(isolated_env, {"order": ["avery"], "threshold": "bad"})
+    resize(app, ctx, cols, 40)
+    tap(app, ctx, "account:avery")
+    keys(app, ctx, "esc")
+    app._footer_message = "Footer line"
+    rows = _render_app(app, cols, 40)[0].plain_rows()
+    view = "\n".join(rows)
+    assert "Loading…" in view and " ago" not in rows[1]
+    assert "config.json: threshold is not valid." in view and "Footer line" in view
+    app.on_stop()
+
+
+@pytest.mark.parametrize("gone", [False, True])
+@pytest.mark.parametrize(("before", "after"), [(120, 48), (48, 120)])
+def test_back_after_a_resize_across_layouts_keeps_the_detail_read(isolated_env, before, after, gone):
+    app, ctx, _, _ = launch(isolated_env, {})
+    task(app, ctx, "repositories")
+    keys(app, ctx, "esc")
+    resize(app, ctx, before, 20)
+    keys(app, ctx, "enter", "down")
+    read = app._shown_detail_pr()
+    app._detail_gone = gone
+    keys(app, ctx, "s")
+    task(app, ctx, "settings")
+    resize(app, ctx, after, 20)
+    keys(app, ctx, "esc")
+    assert app._shown_detail_pr() == read and app._detail_gone == gone
+    assert app._is_reading_detail("wide" if after == 120 else "narrow")
+    assert (app._wide_focus if after == 120 else app._narrow_page) == "detail"
+    app.on_stop()
+
+
+def launch_with_claude(env):
+    _write_exe(Path(env["PATH"]) / "claude", """print('{"result":"signed out"}')""")
+    ctx = _RecordingCtx()
+    app = MonitorApp(env=env, config_result=ConfigResult(), initial_snapshot=sample_snapshot())
+    app.on_start(ctx)
+    task(app, ctx, "discover")
+    task(app, ctx, "quota")
+    assert app.quotas.writer.flush()
+    kept = app.quotas.state / QUOTAS_FILENAME
+    assert "claude" in kept.read_text()
+    keys(app, ctx, "s")
+    task(app, ctx, "settings")
+    return app, ctx, kept
+
+
+def test_agent_shown_again_is_read_whatever_the_file_still_holds(isolated_env):
+    app, ctx, kept = launch_with_claude(isolated_env)
+    saved = kept.read_text()
+    keys(app, ctx, "space")
+    task(app, ctx, "settings")
+    task(app, ctx, "discover")
+    assert app.quotas.writer.flush() and "claude" not in kept.read_text()
+    kept.write_text(saved)
+    keys(app, ctx, "space")
+    task(app, ctx, "settings")
+    task(app, ctx, "discover")
+    task(app, ctx, "quota")
+    app.on_stop()
+
+
+def test_quit_before_the_page_knows_an_agent_is_hidden_forgets_its_quota(isolated_env):
+    app, ctx, kept = launch_with_claude(isolated_env)
+    keys(app, ctx, "space")
+    app.on_stop()
+    assert "claude" not in kept.read_text()

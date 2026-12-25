@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, Protocol
+from typing import Any, ClassVar, Literal, Protocol
 
 from greenlight.markdown import (
     CodeBlock,
@@ -1584,9 +1584,9 @@ class ScrollState:
     def page(self, direction: int, region: ViewportRegion | None) -> bool:
         return region is not None and self.step(direction * max(1, region.rows), region)
 
-    def page_item_step(self, region: ViewportRegion | None, *, settings: bool = False) -> int:
+    def page_item_step(self, region: ViewportRegion | None, *, item_rows: int = PR_ROW_HEIGHT) -> int:
         rows = region.rows if region is not None else self._viewport_rows
-        return max(1, rows // (MIN_SETTINGS_TAP_ROWS if settings else PR_ROW_HEIGHT))
+        return max(1, rows // item_rows)
 
     def to_start(self) -> bool:
         changed = self.offset != 0
@@ -1692,12 +1692,16 @@ class Viewport:
     scroll: ScrollState | None = None
     region_id: str = "main"
 
+    def _content_width(self, width: int) -> int:
+        return width
+
     def _layout(self, row: int, col: int, height: int, width: int) -> tuple[list[int], int, ViewportRegion]:
         if height <= 0 or width <= 0:
             region = ViewportRegion(self.region_id, row, col, max(0, height), max(0, width), 0, 0, 0)
             return [], 0, region
 
-        heights = [child.measure(width) for child in self.children]
+        content_width = self._content_width(width)
+        heights = [child.measure(content_width) for child in self.children]
         keys = [getattr(child, "scroll_key", None) for child in self.children]
         content_height = sum(heights)
         max_scroll = max(0, content_height - height)
@@ -1709,7 +1713,7 @@ class Viewport:
                 keys=keys,
                 viewport_rows=height,
                 children=self.children,
-                width=width,
+                width=content_width,
             )
         else:
             scroll_pos = max(0, min(self.offset, max_scroll))
@@ -1737,6 +1741,7 @@ class Viewport:
             grid.register_region(region)
             return region
 
+        width = self._content_width(width)
         view_end = scroll_pos + height
         y = 0
         for child, child_h in zip(self.children, heights, strict=True):
@@ -1889,13 +1894,10 @@ class Page:
 
 @dataclass(frozen=True)
 class Settings(Viewport):
-    """Keep adjustments near their labels, even on a wide screen."""
+    """Keep adjustments near their labels on a wide screen, which scrolls over its whole width."""
 
-    def measure_region(self, row: int, col: int, height: int, width: int) -> ViewportRegion:
-        return super().measure_region(row, col, height, min(width, SETTINGS_WIDTH))
-
-    def draw(self, grid: Grid, row: int, col: int, height: int, width: int) -> ViewportRegion:
-        return super().draw(grid, row, col, height, min(width, SETTINGS_WIDTH))
+    def _content_width(self, width: int) -> int:
+        return min(width, SETTINGS_WIDTH)
 
 
 @dataclass(frozen=True)
@@ -1903,6 +1905,7 @@ class Toggle:
     label: str
     kind: Literal["agent", "account", "repository"]
     checked: bool
+    action: str = "toggle"
 
     def draw(self, grid: Grid, row: int, col: int, width: int) -> None:
         inset = INSET_X * (2 if self.kind == "repository" else 1)
@@ -1930,31 +1933,29 @@ class Threshold:
 
 @dataclass(frozen=True)
 class Setting:
+    ROWS: ClassVar[int] = MIN_SETTINGS_TAP_ROWS
+
     control: Toggle | Threshold
     scroll_key: str
     selected: bool = False
-    first: bool = False
-    second: bool = False
+    first: Button | None = None
+    second: Button | None = None
 
     def measure(self, width: int) -> int:
-        return MIN_SETTINGS_TAP_ROWS
+        return self.ROWS
 
     def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
         if self.selected:
             grid.put_text(row, col, SELECTION_ACTIVE_CHAR, style=style_for("accent"))
-        labels = (MINUS_SIGN, "+") if isinstance(self.control, Threshold) else ("↑", "↓")
         limit = width
-        for slot, enabled in enumerate((self.first, self.second)):
-            if enabled:
+        for slot, button in enumerate((self.first, self.second)):
+            if button:
                 start = width - (2 - slot) * MIN_TAP_COLS
                 limit = min(limit, start)
-                button = Button(
-                    labels[slot], ("-", "+")[slot], variant="secondary", size="adjustment", payload=self.scroll_key
-                )
                 button.draw(grid, row, col + start, MIN_TAP_COLS)
         self.control.draw(grid, row, col, limit)
         if isinstance(self.control, Toggle):
             grid.register_target(
-                HitTarget(self.scroll_key, row, col, MIN_SETTINGS_TAP_ROWS, limit, "space", self.scroll_key)
+                HitTarget(self.scroll_key, row, col, self.ROWS, limit, self.control.action, self.scroll_key)
             )
-        return MIN_SETTINGS_TAP_ROWS
+        return self.ROWS

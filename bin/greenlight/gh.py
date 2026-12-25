@@ -122,7 +122,8 @@ def fetch_repositories(tracker: ProcessTracker, author: str, env: Mapping[str, s
                 name = repo.get("nameWithOwner")
                 if isinstance(name, str) and len(name) <= 140 and "/" in name and is_valid_exclude_entry(name):
                     names.append(name)
-            if names or not nodes:
+            # GitHub sends null for a pull request it refuses to show.
+            if names or all(node is None for node in nodes[:100]):
                 return Repositories(tuple(names), viewer)
     except (ValueError, KeyError, TypeError, RecursionError):
         pass

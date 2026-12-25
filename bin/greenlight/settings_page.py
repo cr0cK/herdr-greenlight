@@ -8,6 +8,7 @@ from greenlight.config import BUILTINS, ConfigResult
 from greenlight.gh import Repositories
 from greenlight.settings import Change, Control, controls
 from greenlight.ui import (
+    MINUS_SIGN,
     Button,
     Component,
     Header,
@@ -72,7 +73,7 @@ class SettingsPage:
             return None
         self.keyboard = target is None
         index = keys.index(target or self.selected)
-        step = self.scroll.page_item_step(region, settings=True)
+        step = self.scroll.page_item_step(region, item_rows=Setting.ROWS)
         last = len(keys) - 1
         if key in ("up", "down", "page_up", "page_down", "home", "end"):
             if key == "down" and (index == last or self.scroll.is_key_below_viewport(keys[index])):
@@ -122,13 +123,20 @@ class SettingsPage:
             )
 
         def setting(row: Control) -> Setting:
+            def adjustment(label: str, action: str, change: Change | None) -> Button | None:
+                if change is None:
+                    return None
+                return Button(label, action, variant="secondary", size="adjustment", payload=row.key)
+
             if row.kind == "threshold":
+                less, more = MINUS_SIGN, "+"
                 control = Threshold(self.result.config.threshold)
             else:
+                less, more = "↑", "↓"
                 label = BUILTINS[row.name] if row.kind == "agent" else row.name.split("/")[-1]
-                control = Toggle(label, row.kind, row.checked)
+                control = Toggle(label, row.kind, row.checked, action="space")
             selected = row.key == self.selected and (wide or self.keyboard)
-            return Setting(control, row.key, selected, bool(row.less), bool(row.more))
+            return Setting(control, row.key, selected, adjustment(less, "-", row.less), adjustment(more, "+", row.more))
 
         if "hide_agents" in invalid:
             warning("hide_agents")

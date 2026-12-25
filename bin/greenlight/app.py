@@ -851,6 +851,11 @@ class MonitorApp:
         if key in ("q", "ctrl+c"):
             ctx.quit(0)
             return
+        layout = layout_for(ctx.cols, ctx.rows)
+        if layout == "too_small":
+            if key == "esc":
+                ctx.quit(0)
+            return
         if self.settings:
             self._settings_action(key, ctx)
             return
@@ -862,12 +867,6 @@ class MonitorApp:
             return
         if key == "r":
             self.request_refresh(ctx)
-            return
-
-        layout = layout_for(ctx.cols, ctx.rows)
-        if layout == "too_small":
-            if key == "esc":
-                ctx.quit(0)
             return
 
         if self._settings_queue.changing_filters:
@@ -1154,7 +1153,8 @@ class MonitorApp:
             )
 
         refresh_label = "Refreshing…" if self.is_refreshing else "Refresh"
-        age_text = "" if self._config_result.blocks_prs else format_header_age(self._fetched_at, now, wide=is_wide)
+        hide_age = changing_filters or self._config_result.blocks_prs
+        age_text = "" if hide_age else format_header_age(self._fetched_at, now, wide=is_wide)
         header = Header(
             age=age_text,
             actions=[
@@ -1169,10 +1169,10 @@ class MonitorApp:
             loading = Viewport(children=[Message(LOADING_MESSAGE)], region_id="loading")
             quotas = Viewport(children=self.build_quota_components(now), region_id="quotas")
             if is_wide:
-                return Page(header=header, wide=Columns(left=loading, right=quotas, focus="list"))
-            return Page(
-                header=header, narrow=Viewport(children=[*quotas.children, *loading.children], region_id="loading")
-            )
+                wide = Columns(left=loading, right=quotas, focus="list")
+                return Page(header=header, banner=banner, wide=wide, footer=footer)
+            narrow = Viewport(children=[*quotas.children, *loading.children], region_id="loading")
+            return Page(header=header, banner=banner, narrow=narrow, footer=footer)
 
         if is_wide:
             left_children = self.build_pr_list_components(wide=True, now=now)

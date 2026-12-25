@@ -1128,5 +1128,24 @@ def test_screen_settings(state, width):
         if state == "WIDE-SETTINGS":
             exp.put(20, 0, "▌", S_ACCENT)
     exp.assert_matches(grid)
-    assert frame.region("settings").cols == w
+    assert frame.region("settings").cols == width
     assert_narrow_targets_valid(grid.targets, settings_page=True, regions=frame.regions)
+
+
+def test_settings_header_leaves_out_a_version_too_long_for_a_phone():
+    app, _, rows = build_state_app("SETTINGS")
+    app.settings.version = "v0.10.0-alpha.1"
+    for width, shown in ((36, False), (48, True)):
+        grid = Grid(width, rows)
+        app.view(_make_ctx(width, rows)).render(grid)
+        header = grid.plain_rows()[1]
+        assert "Settings" in header and ("v0" in header) == shown and ("alpha.1" in header) == shown
+
+
+@pytest.mark.parametrize("state", ["SETTINGS", "SETTINGS-ERROR"])
+def test_settings_use_the_theme_alone_and_no_color_when_asked(state):
+    grid, _ = render_state(state)
+    assert_only_theme_role_colors(grid.render_diff(None, no_color=False))
+    for m in SGR_RE.finditer(grid.render_diff(None, no_color=True).decode()):
+        codes = {int(c) for c in m.group(1).split(";") if c}
+        assert not codes & {*range(30, 39), *range(40, 49)}

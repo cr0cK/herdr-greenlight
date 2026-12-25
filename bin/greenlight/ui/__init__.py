@@ -42,10 +42,12 @@ from greenlight.ui.components import (
 )
 from greenlight.ui.grid import ENTER_SCREEN, EXIT_SCREEN, Grid, HitTarget, ScrollAnchor, ViewportRegion
 from greenlight.ui.text import display_width, sanitize, truncate_visible, wrap_text
+from greenlight.ui.tokens import MINUS_SIGN
 
 __all__ = [
     "ENTER_SCREEN",
     "EXIT_SCREEN",
+    "MINUS_SIGN",
     "AgentName",
     "Button",
     "ButtonVariant",
