@@ -65,6 +65,8 @@ class CodeBlock:
 
 @dataclass(frozen=True)
 class TableBlock:
+    """A row may hold fewer cells than the header: the missing ones are empty."""
+
     header: tuple[tuple[InlineSpan, ...], ...]
     aligns: tuple[TableAlign, ...]
     rows: tuple[tuple[tuple[InlineSpan, ...], ...], ...]
@@ -947,7 +949,7 @@ def _match_table_start(
     """Return `(header_cells, aligns)` if `lines[line_idx]` and the next line start a GFM table."""
     if line_idx + 1 >= len(lines):
         return None
-    if _expand_leading_indent(rel_line)[0] > 3:
+    if _expand_leading_indent(rel_line)[0] > 3 or _starts_simple_block(rel_line):
         return None
     sep_raw = lines[line_idx + 1]
     if not sep_raw.strip():
@@ -1152,7 +1154,6 @@ def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTER
             _flush_paragraph()
             header_raw, aligns = table_start
             col_count = len(aligns)
-            empty_tail: tuple[tuple[InlineSpan, ...], ...] = ((),) * col_count
             header = tuple(parse_inline(cell) for cell in header_raw)
             body_rows: list[tuple[tuple[InlineSpan, ...], ...]] = []
             idx += 2
@@ -1161,13 +1162,10 @@ def parse_markdown(body: str | None, *, max_characters: int = MAX_BODY_CHARACTER
                 if t_indent < base_indent:
                     break
                 t_rel = _strip_indent_columns(lines[idx], base_indent)
-                if "|" not in t_rel or _opens_comment(t_rel) or _starts_simple_block(t_rel):
+                if _opens_comment(t_rel) or _starts_simple_block(t_rel):
                     break
                 raw_cells = _split_table_cells(_drop_closed_comments(t_rel))
-                parsed = tuple(parse_inline(cell) for cell in raw_cells[:col_count])
-                if len(parsed) < col_count:
-                    parsed = parsed + empty_tail[: col_count - len(parsed)]
-                body_rows.append(parsed)
+                body_rows.append(tuple(parse_inline(cell) for cell in raw_cells[:col_count]))
                 idx += 1
             blocks.append(TableBlock(header=header, aligns=aligns, rows=tuple(body_rows), depth=block_depth))
             continue

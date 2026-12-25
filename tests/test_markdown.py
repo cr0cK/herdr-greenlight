@@ -518,7 +518,7 @@ def test_markdown_table_parsing_gfm_rules() -> None:
         (span("bold", "bold"), span("\nline2")),
         (span("&"),),
     )
-    assert table.rows[1] == ((span("short"),), (), (), ())
+    assert table.rows[1] == ((span("short"),),)
     assert table.rows[2] == ((span("1"),), (span("2"),), (span("3"),), (span("4"),))
     # Unescaped `|` inside backticks splits the cell.
     assert table.rows[3] == ((span("`a"),), (span("b`"),), (span("c"),), (span("d"),))
@@ -762,6 +762,32 @@ def test_markdown_table_anchors_preserve_row_across_widths() -> None:
     assert desc.row_for_anchor(wide_w, anchor_back) == row3_wide
 
 
+def test_markdown_table_starts_and_ends_as_on_github() -> None:
+    # A list marker wins over a table, and only a blank line or another block ends one.
+    assert isinstance(parse_markdown("- [x] Done\n|---|\n| pass |")[0], ListItemBlock)
+    table = parse_markdown("| A | B |\n|---|---|\n| x | y |\nsolo\n| z | w |\n## Next")
+    assert [type(b) for b in table] == [TableBlock, HeadingBlock]
+    assert [len(row) for row in table[0].rows] == [2, 1, 2]
+
+
+def test_markdown_table_keeps_text_the_columns_could_lose() -> None:
+    def lines(body: str) -> list[str]:
+        blocks = parse_markdown(body)
+        desc = Description(blocks)
+        grid = Grid(36, desc.measure(36))
+        desc.draw(grid, 0, 0, 36)
+        return [r.strip() for r in grid.plain_rows() if r.strip()]
+
+    # Headers too wide for columns over rows with no text.
+    assert lines("| LongHeaderOneHere | LongHeaderTwoHere |\n|---|---|\n| | |") == [
+        "LongHeaderOneHere",
+        "LongHeaderTwoHere",
+    ]
+    # An em space does not wrap, so it does not make a word shorter either.
+    text = "\n".join(lines("| A | B |\n|---|---|\n| red\u2003blue\u2003green | 1234567890123456 |"))
+    assert "green" in text and tokens.ELLIPSIS not in text
+
+
 def test_markdown_table_stays_linear_on_20k_tables() -> None:
     from greenlight.ui import Viewport
 
@@ -770,15 +796,18 @@ def test_markdown_table_stays_linear_on_20k_tables() -> None:
     many_cols_sep = "|".join("---" for _ in range(300))
     many_cols_row = "|".join(f"v{i}" for i in range(300))
     many_cols = "\n".join([many_cols_hdr, many_cols_sep] + [many_cols_row] * 10)[:20_000]
+    wide_empty = "|" * 3_333 + "\n" + "|-" * 3_332 + "|\n" + "|x\n" * 3_332
     sparse_wide = ("|a" * 500 + "|\n") + ("|-" * 500 + "|\n") + ("|x|\n" * 4_400)[:17_900]
 
     for name, body, width in (
         ("many_rows_columns", many_rows[:20_000], 56),
         ("many_cols_list", many_cols, 56),
         ("sparse_wide_list", sparse_wide, 56),
+        ("wide_empty_list", wide_empty, 56),
     ):
         parse_ms, blocks = _cpu_ms(lambda body=body: parse_markdown(body))
         assert isinstance(blocks[0], TableBlock), name
+        assert sum(len(row) for row in blocks[0].rows) < 20_000, name
         assert parse_ms < LINEAR_CPU_MS, f"{name} parse took {parse_ms:.1f} ms"
 
         def _layout_and_draw(content=blocks, cols=width):

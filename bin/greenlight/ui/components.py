@@ -1279,7 +1279,9 @@ def _cell_widths(spans: Sequence[InlineSpan]) -> tuple[int, int]:
     natural = max((_text_width(line.strip()) for line in text.split("\n")), default=0)
     if natural <= MIN_TABLE_COLUMN:
         return natural, natural
-    return natural, max(MIN_TABLE_COLUMN, max((_text_width(word) for word in text.split()), default=0))
+    return natural, max(
+        MIN_TABLE_COLUMN, max((_text_width(word) for line in text.split("\n") for word in line.split(" ")), default=0)
+    )
 
 
 def _fit_column_widths(natural: list[int], floors: list[int], budget: int) -> list[int]:
@@ -1420,7 +1422,7 @@ def _layout_table_block(
                 anchors.append(("block", block_idx, base + min(k, _TABLE_ROW_ANCHOR_STRIDE - 2)))
         return out, anchors
 
-    if not block.rows:
+    if not any(_cell_is_nonempty(cell) for row in block.rows for cell in row):
         for c, h_cell in enumerate(block.header):
             h_spans = _header_text_spans(h_cell, safe_urls)
             wrapped = _wrap_styled_spans(h_spans, inner_w, inner_w)

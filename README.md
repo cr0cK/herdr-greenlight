@@ -78,9 +78,9 @@ ago. Press `r` or tap **Refresh** to read both quotas and pull requests.
 
 ## Phone
 
-Any phone terminal attached to herdr shows the screen. The layout adapts to the screen width:
-single-column with large tap targets under 100 columns, two columns from 100 columns. Touch taps,
-drag-to-scroll (wheel events), and clickable OSC 8 links work without extra setup.
+A phone terminal attached to herdr shows the same screen, from 36 columns and 10 rows. The layout
+adapts to the width: one column with large tap targets under 100 columns, two from 100. Taps and
+drag-to-scroll work when that terminal sends them as mouse events, and links when it supports OSC 8.
 
 ## Development
 
