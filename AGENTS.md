@@ -12,8 +12,8 @@
 | `docs/specs/` | Specs (`MON.md`) and mockup kit (`mockups/kit.js`, `mockups/MON.html`) |
 | `tests/` | pytest suite (engine, design system, kit rules, composition check, and PTY tests) |
 
-CI and releases live in `.github/workflows/`. Keep the three required job names (`Check`,
-`Pre-commit hooks`, `Conventional Commits title`) in sync with the main branch ruleset.
+CI and releases live in `.github/workflows/`. Keep the four required job names (`Check`,
+`Check (macOS)`, `Pre-commit hooks`, `Conventional Commits title`) in sync with the main branch ruleset.
 
 ## Rules
 
