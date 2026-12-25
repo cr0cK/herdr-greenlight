@@ -22,10 +22,21 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         env:
           UV_PYTHON_DOWNLOADS: automatic
-      - run: uv sync --locked
+      - name: Sync and check (Python 3.14)
         env:
+          UV_PYTHON: "3.14"
           UV_PYTHON_DOWNLOADS: automatic
-      - run: make check
+        run: |
+          uv sync --locked
+          make check
+      - name: Sync and check (Python 3.10)
+        env:
+          UV_PYTHON: "3.10"
+          UV_PROJECT_ENVIRONMENT: .local/venv310
+          UV_PYTHON_DOWNLOADS: automatic
+        run: |
+          uv sync --locked
+          make check
 
   hooks:
     name: Pre-commit hooks

@@ -59,14 +59,19 @@
   ],
   "packages": {
     ".": {
-      "package-name": "herdr-greenlight"
+      "package-name": "herdr-greenlight",
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "uv.lock",
+          "jsonpath": "$.package[?(@.source.virtual)].version"
+        },
+        {
+          "type": "toml",
+          "path": "herdr-plugin.toml",
+          "jsonpath": "$.version"
+        }
+      ]
     }
-  },
-  "extra-files": [
-    {
-      "type": "toml",
-      "path": "uv.lock",
-      "jsonpath": "$.package[?(@.source.virtual)].version"
-    }
-  ]
+  }
 }

@@ -1,0 +1,198 @@
+"""Unix terminal setup, raw mode, signal handling, wakeup pipe, and guaranteed restoration."""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import fcntl
+import os
+import select
+import signal
+import struct
+import sys
+import termios
+import tty
+from typing import Any
+
+from greenlight.ui.grid import ENTER_SCREEN, EXIT_SCREEN
+
+
+class Terminal:
+    """Own raw TTY state, alternate screen lifecycle, and signal wakeups."""
+
+    def __init__(self, *, in_fd: int | None = None, out_fd: int | None = None) -> None:
+        self._in_fd = sys.stdin.fileno() if in_fd is None else in_fd
+        self._out_fd = sys.stdout.fileno() if out_fd is None else out_fd
+        self._saved_termios: list[Any] | None = None
+        self._entered = False
+        self._restored = False
+        self._prev_signals: dict[int, Any] = {}
+        self._resized = False
+        self._stop_signal: int | None = None
+
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        os.set_blocking(w_fd, False)
+        self._wake_r = r_fd
+        self._wake_w = w_fd
+
+    @property
+    def no_color(self) -> bool:
+        return bool(os.environ.get("NO_COLOR"))
+
+    @property
+    def stop_signal(self) -> int | None:
+        return self._stop_signal
+
+    def consume_resized(self) -> bool:
+        was = self._resized
+        self._resized = False
+        return was
+
+    def size(self) -> tuple[int, int]:
+        """Return `(cols, rows)` from the terminal."""
+        for fd in (self._out_fd, self._in_fd):
+            try:
+                packed = fcntl.ioctl(fd, termios.TIOCGWINSZ, struct.pack("HHHH", 0, 0, 0, 0))
+                raw_rows, raw_cols, _, _ = struct.unpack("HHHH", packed)
+                if raw_cols and raw_rows:
+                    return (raw_cols, raw_rows)
+            except OSError:
+                pass
+        try:
+            sz = os.get_terminal_size(self._out_fd)
+            if sz.columns and sz.lines:
+                return (sz.columns, sz.lines)
+        except OSError:
+            pass
+        return (0, 0)
+
+    def _on_sigwinch(self, _signum: int, _frame: Any) -> None:
+        self._resized = True
+        self.wake()
+
+    def _on_stop_signal(self, signum: int, _frame: Any) -> None:
+        self._stop_signal = signum
+        self.wake()
+
+    def enter(self) -> None:
+        if self._entered:
+            return
+        self._entered = True
+        self._restored = False
+        if os.isatty(self._in_fd):
+            self._saved_termios = termios.tcgetattr(self._in_fd)
+            tty.setraw(self._in_fd, termios.TCSADRAIN)
+            os.set_blocking(self._in_fd, False)
+
+        for sig, handler in (
+            (signal.SIGWINCH, self._on_sigwinch),
+            (signal.SIGTERM, self._on_stop_signal),
+            (signal.SIGHUP, self._on_stop_signal),
+            (signal.SIGINT, self._on_stop_signal),
+        ):
+            try:
+                self._prev_signals[sig] = signal.getsignal(sig)
+                signal.signal(sig, handler)
+            except (OSError, ValueError):
+                pass
+
+        self.write(ENTER_SCREEN)
+
+    def restore(self) -> None:
+        if self._restored:
+            return
+        self._restored = True
+        if self._entered:
+            with contextlib.suppress(OSError):
+                self.write(EXIT_SCREEN)
+            if self._saved_termios is not None:
+                try:
+                    os.set_blocking(self._in_fd, True)
+                    termios.tcsetattr(self._in_fd, termios.TCSADRAIN, self._saved_termios)
+                except OSError:
+                    pass
+                self._saved_termios = None
+            for sig, prev in self._prev_signals.items():
+                with contextlib.suppress(OSError, ValueError):
+                    signal.signal(sig, prev)
+            self._prev_signals.clear()
+
+        for fd_attr in ("_wake_r", "_wake_w"):
+            fd = getattr(self, fd_attr, -1)
+            if fd >= 0:
+                setattr(self, fd_attr, -1)
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+
+    def __enter__(self) -> Terminal:
+        self.enter()
+        return self
+
+    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+        self.restore()
+
+    def write(self, data: bytes) -> None:
+        if not data:
+            return
+        view = memoryview(data)
+        total = 0
+        while total < len(view):
+            try:
+                written = os.write(self._out_fd, view[total:])
+            except InterruptedError:
+                continue
+            except BlockingIOError:
+                select.select([], [self._out_fd], [], 0.05)
+                continue
+            if written == 0:
+                break
+            total += written
+
+    def wake(self) -> None:
+        fd = self._wake_w
+        if fd < 0:
+            return
+        with contextlib.suppress(OSError):
+            os.write(fd, b"\x00")
+
+    def drain_wake(self) -> None:
+        fd = self._wake_r
+        if fd < 0:
+            return
+        while True:
+            try:
+                chunk = os.read(fd, 256)
+                if not chunk:
+                    break
+            except BlockingIOError:
+                break
+            except OSError:
+                break
+
+    def read_input(self) -> bytes:
+        try:
+            chunk = os.read(self._in_fd, 4096)
+        except BlockingIOError:
+            return b""
+        except OSError as exc:
+            if exc.errno == errno.EIO:
+                raise EOFError from exc
+            raise
+        if chunk == b"":
+            raise EOFError
+        return chunk
+
+    def wait_readable(self, timeout: float | None) -> tuple[bool, bool]:
+        if timeout is not None and timeout < 0:
+            timeout = 0.0
+        fds = [self._in_fd]
+        if self._wake_r >= 0:
+            fds.append(self._wake_r)
+        try:
+            ready, _, _ = select.select(fds, [], [], timeout)
+        except InterruptedError:
+            return (False, True)
+        except OSError:
+            return (False, True)
+        return (self._in_fd in ready, self._wake_r in ready)
