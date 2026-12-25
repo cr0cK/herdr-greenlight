@@ -28,6 +28,7 @@
     tokens: {
       ...Object.fromEntries(Object.entries(labels).map(([key, value]) => ['label-' + key, value])),
       'label-dark': '#10151d', 'label-light': '#ffffff',
+      'setting-top': '20px', // Blank row above a setting's text; the wide page has none.
     },
     components: {
       'x-page': {
@@ -38,20 +39,21 @@
           :host([layout="wide"]) { width: calc(120 * var(--cell)); }`,
       },
       'x-header': {
-        summary: 'Monitor version, age and actions, or Back and a page title',
+        summary: 'Name, age and actions, or Back, a page title and the version',
         attrs: { layout: ['narrow', 'wide'] },
         props: ['age', 'repository', 'page', 'version'],
-        html: '<slot name="back"></slot><strong>{{repository}}{{page}}</strong>' +
-          '<section><span><b>Greenlight</b> {{version}}</span><span>{{age}}</span></section><slot></slot>' +
-          '<div>' + '─'.repeat(120) + '</div>',
+        note: 'The last action keeps the width of its longest text, so the one before never moves.',
+        html: '<slot name="back"></slot><strong>{{repository}}{{page}}</strong><b>Greenlight</b><span>{{age}}</span>' +
+          '<slot></slot><em>{{version}}</em><div>' + '─'.repeat(120) + '</div>',
         css: `:host { display: flex; align-items: center; margin-bottom: var(--row); height: calc(3 * var(--row));
           position: relative; color: var(--strong); }
           div { position: absolute; bottom: 0; width: 100%; pointer-events: none; ${line} color: var(--muted); }
-          b { color: var(--accent); } strong:not(:empty) { ${inset} }
-          section { ${inset} flex: 1; align-self: start; color: var(--muted); white-space: pre; }
-          span { display: block; }
-          :host([layout="wide"]) section { display: flex; align-self: center; gap: calc(2 * var(--cell)); }
-          :host([repository]) section, :host([page]) section { display: none; }`,
+          b { padding-left: calc(2 * var(--cell)); color: var(--accent); } strong:not(:empty) { ${inset} }
+          span { flex: 1; padding-left: var(--cell); color: var(--muted); white-space: pre; }
+          :host([layout="wide"]) span { padding-left: calc(2 * var(--cell)); }
+          em:not(:empty) { ${inset} font-style: normal; color: var(--muted); }
+          ::slotted(:not([slot]):last-child) { width: calc(13 * var(--cell)); }
+          :host([repository]) b, :host([page]) b { display: none; }`,
       },
       'x-button': {
         summary: 'Header action, setting adjustment or Open on GitHub',
@@ -65,7 +67,8 @@
           :host([variant="secondary"]) { box-sizing: border-box;
             justify-items: end; padding-right: calc(2 * var(--cell)); color: var(--accent); }
           :host([slot="back"]) { width: calc(14 * var(--cell)); justify-items: start; padding-left: calc(2 * var(--cell)); }
-          :host([size="adjustment"]) { width: calc(6 * var(--cell)); }
+          :host([size="adjustment"]) { width: calc(6 * var(--cell)); height: auto; align-self: stretch;
+            align-items: start; padding-top: var(--setting-top); }
           :host([aria-disabled="true"]) { cursor: default; }`,
       },
       'x-columns': {
@@ -92,26 +95,28 @@
       },
       'x-settings': {
         summary: 'Settings page with controls kept near their labels',
-        css: ':host { max-width: calc(60 * var(--cell)); }',
+        note: 'A control takes three rows for a finger, two in the wide layout.',
+        attrs: { layout: ['narrow', 'wide'] },
+        css: `:host { max-width: calc(60 * var(--cell)); }
+          :host([layout="wide"]) { --setting-top: 0px; }`,
       },
       'x-setting': {
-        summary: 'One setting with optional decrease and increase actions',
+        summary: 'One setting with up to two actions: less and more, or up and down',
         attrs: { selected: ['no', 'yes'] },
-        html: '<div><slot></slot></div><slot name="decrease"></slot><slot name="increase"></slot>',
-        css: `:host { display: grid; align-items: center; height: calc(3 * var(--row));
-            grid-template-columns: auto repeat(2, calc(6 * var(--cell))); }
+        html: '<div><slot></slot></div><slot name="first"></slot><slot name="second"></slot>',
+        css: `:host { display: grid; grid-template-columns: auto repeat(2, calc(6 * var(--cell))); }
           div { grid-column: 1; grid-row: 1; position: relative; }
           :host([selected="yes"]) div::before { content: "▌"; color: var(--accent);
-            position: absolute; top: var(--row); pointer-events: none; }
-          ::slotted([slot="decrease"]) { grid-column: 2; grid-row: 1; }
-          ::slotted([slot="increase"]) { grid-column: 3; grid-row: 1; }`,
+            position: absolute; top: var(--setting-top); pointer-events: none; }
+          ::slotted([slot="first"]) { grid-column: 2; grid-row: 1; }
+          ::slotted([slot="second"]) { grid-column: 3; grid-row: 1; }`,
       },
       'x-toggle': {
         summary: 'Include or leave out an agent, account or repository',
         attrs: { checked: ['yes', 'no'], kind: ['agent', 'account', 'repository'] },
         sample: 'Claude',
         html: '<b></b> <slot></slot>',
-        css: `:host { ${inset} display: block; padding-block: var(--row); cursor: pointer; white-space: pre; }
+        css: `:host { ${inset} display: block; padding-block: var(--setting-top) var(--row); cursor: pointer; white-space: pre; }
           b::before { content: "[x]"; color: var(--success); }
           :host([checked="no"]) b::before { content: "[ ]"; color: var(--muted); }
           :host([kind="account"]) { font-weight: bold; }
@@ -121,7 +126,7 @@
         summary: 'Usage percentage at which the warning starts',
         props: ['percent'],
         html: 'Yellow from <b>{{percent}} %</b>',
-        css: `:host { ${inset} } b { color: var(--warning); }`,
+        css: `:host { ${inset} padding-block: var(--setting-top) var(--row); } b { color: var(--warning); }`,
       },
       'x-heading': {
         summary: 'Section name, owner and count, or repository',

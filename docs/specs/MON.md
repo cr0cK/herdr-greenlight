@@ -60,12 +60,14 @@ be read on any machine that runs herdr, and on a phone, where
     detail. (`HOME`, `DETAIL`)
   - **Wide**, from 100 columns, in two equal columns: the pull requests on the left; on the right, the
     quotas, then the detail of the selected pull request. (`WIDE-HOME`, `WIDE-DETAIL`)
-- **Header**, always in view: `Greenlight`, the plugin's version, dim (`v0.1.0`), the age of the pull
-  requests (`updated 2 min ago`), **Settings** (§9), and **Refresh**, which reads `Refreshing…` while
-  anything is being read. The version is the one of `herdr-plugin.toml`. On the narrow detail, the
-  header holds **Back** and the pull request's `<repository> #<number>` instead; on the settings page, in
-  both layouts, **Back** and `Settings`. It is 3 rows: a blank one, the text, and a line across the
-  screen. On the narrow home page, the name and the version take the blank one, and the age is under them.
+- **Header**, always in view: `Greenlight`, the age of the pull requests (`updated 2 min ago`; in the
+  narrow layout, `2 min ago`), **Settings** (§9), and **Refresh**, which reads `Refreshing…` while
+  anything is being read. **Settings** does not move when it does.
+  - On the narrow detail, the header holds **Back** and the pull request's `<repository> #<number>`
+    instead.
+  - On the settings page, in both layouts, it holds **Back**, `Settings`, and at the right, dim, the
+    plugin's version (`v0.1.0`), the one of `herdr-plugin.toml`.
+  - It is 3 rows: a blank one, the text, and a line across the screen.
 - **The narrow home page**, under the header, scrolls as one: the quotas, then the pull requests. The
   quotas come first because they are a few lines, while the list can be long.
 - In the wide layout, each column scrolls as one page: the quotas go up with the detail, so nothing is
@@ -303,7 +305,9 @@ be read on any machine that runs herdr, and on a phone, where
 - **Due**: the pull requests, at opening and every 2 minutes; an agent's quota, at opening when its
   last try is over 5 minutes old, and every hour. **Refresh** and `r` read everything at once.
 - Reads run in the background: the screen never waits for one, and each agent's result shows as it
-  comes. A read already under way is not started twice; a refresh asked for meanwhile joins it.
+  comes. A read already under way is not started twice; a refresh asked for meanwhile joins it. But
+  a read of the pull requests started with another `exclude` than the present one is dropped, its answer
+  neither shown nor kept, and a new one starts.
 - Ages and durations are redrawn every 30 seconds. Nothing is written to the terminal when nothing
   changed.
 - **Kept** in the state directory: the last list, and each agent's last reading, the outcome of its last
@@ -345,6 +349,9 @@ be read on any machine that runs herdr, and on a phone, where
   the built-in agent of its type runs is not read twice: it is left out.
 - `exclude` goes in the search itself, so the 30 are always the right 30. Names compare in any case. One
   that GitHub no longer knows changes nothing.
+- An account's name is letters, digits and single `-` inside, 39 characters at most (or `@me`, for `author`
+  alone); a repository's name after it is letters, digits, `.`, `_` and `-`. The same name twice in a key, in
+  any case, counts once, the first. GitHub's own case is the one shown. `threshold` is a whole number.
 - **A key that is not valid** (a wrong type or range, a malformed name) shows one line under the header,
   `config.json: <key> is not valid.`, for the first such key in the table's order; an unknown key is
   ignored. (`HOME-CONFIG`)
@@ -356,14 +363,16 @@ be read on any machine that runs herdr, and on a phone, where
 
 ### The settings page
 
-- **Settings** or `s` opens it, over both columns in the wide layout. **Back**, `Esc` or `←` returns to
-  what was shown, at the same place. It scrolls as one page, at most 60 columns wide, and keeps what it shows on a
-  resize.
-  (`SETTINGS`, `WIDE-SETTINGS`)
-- It has two sections, each control on a row of 3, its text on the middle one:
+- **Settings** or `s` opens it, over both columns in the wide layout, and reads the file again. **Back**,
+  `Esc` or `←` returns to what was shown, at the same place. It scrolls as one page, at most 60 columns
+  wide, and keeps what it shows on a resize. (`SETTINGS`, `WIDE-SETTINGS`)
+- A control takes 3 rows in the narrow layout, its text on the middle one, for a finger; 2 in the wide
+  one, its text on the first.
+- It has two sections:
   - **Agents**: a box for each built-in agent found on the host, `[x]` when it is read, then
-    `Yellow from <n> %` with **−** and **+**, by 5, to the next multiple of 5, from 50 to 100. An agent not
-    found is not there. With none, `No agent found on this host.` takes the place of the boxes.
+    `Yellow from <n> %` with **−** and **+**, by 5, to the next multiple of 5, from 50, which has no **−**,
+    to 100, which has no **+**. An agent not found is not there. With none, `No agent found on this host.`
+    takes the place of the boxes.
   - **Accounts and repositories**: a box for each account, `[x]` when it is not left out, with **↑** and
     **↓** that move it, and under it a box for each of its repositories. An account left out hides its
     repositories, and keeps what they were. The first account has no **↑**, the last no **↓**.
@@ -372,22 +381,29 @@ be read on any machine that runs herdr, and on a phone, where
   Accounts come in the order of §5, repositories by name. While they are read, the ones known already
   show, with `Loading…` under them. When it fails, §10's message is there instead. With none at all, the
   section reads `No open pull request.`
-- **Each change applies and is saved at once**: there is nothing to confirm. Only its key is written, on
-  the file as it is at that moment, so another change made meanwhile stays, and so does a key the plugin
-  does not know. The file is replaced whole, at the end of its links when it is one.
-  - Moving an account writes in `order` every account shown.
-  - An account or a repository changed reads the pull requests again, once, when the page closes. The
-    list then reads `Loading…` until the answer. An agent shown again is read at once.
+- **Each change applies and is saved at once**: there is nothing to confirm. The file is read again, that
+  one change is made in it, and it is replaced whole, at the end of its links when it is one, readable by
+  the user alone. So what another screen or an editor changed meanwhile stays, and so does a key the
+  plugin does not know.
+  - Ticking a box takes out every entry of that name, in any case. Moving an account writes in `order`
+    every account shown.
+  - A new order sorts the list again, with nothing to read. An agent shown again is read at once, its last
+    try however recent.
+  - An account or a repository changed empties the list, kept one included, and the detail with it. The
+    pull requests are read again, once, when the page closes, and read `Loading…` until then. When that
+    read fails, its message is alone: what was left out never comes back.
 - **What cannot be changed** is said in its place, and the file is left as it is (`SETTINGS-ERROR`):
-  - a key that is not valid shows its line in place of its controls: the boxes for `hide_agents`, the row
-    for `threshold`, the arrows for `order`, the whole section for `exclude`;
+  - a key that is not valid shows its line: for `hide_agents` in place of the boxes, for `threshold` in
+    place of its row, for `author` or `exclude` in place of the accounts and repositories. For `order`, it
+    is above the accounts, which have no arrows;
   - a file that is not JSON, or cannot be read, shows its line in place of both sections;
   - over 100 left out, the change is refused: `100 are left out already. Edit config.json to change more.`
-  - a file that cannot be written gives `config.json could not be written.` and the control goes back.
-    These last two show under the header, until the next change.
-- **Keys**: `↑` `↓` move from row to row, shown by the bar of §4 on the middle one; `Space` or `Enter` ticks a box; `+` and `−`
-  (`-`) raise or lower the share, and move an account up or down. `PgUp`, `PgDn`, `Home`, `End`, `q` and
-  `Ctrl+C` act as on the list.
+  - a file that cannot be written, that stopped being valid meanwhile, or that has no directory (§2) gives
+    `config.json could not be written.` and the control goes back. These last two show under the header,
+    until the next change.
+- **Keys**: `↑` `↓` move from row to row, shown by the bar of §4 on the row of the text; `Space` or `Enter`
+  ticks a box; `+` and `-` raise or lower the share. On an account, `-` is **↑** and `+` is **↓**, and the
+  selection follows it. `PgUp`, `PgDn`, `Home`, `End`, `q` and `Ctrl+C` act as on the list.
 
 ## 10. Failures
 
@@ -467,14 +483,15 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     and the kit's `tokensSource`;
   - CI on Python 3.10 and 3.14, `greet.py` and its test removed, the version in `herdr-plugin.toml` kept
     by release-please, the README (install, key binding, phone) and `AGENTS.md`.
-- **Temporary restrictions**: the page holds `Nothing to show yet.` The next plans fill it.
+- **Temporary restrictions**: the page holds `Nothing to show yet.`, and the header no **Settings**. The
+  next plans fill them.
 - **Acceptance**:
   - `make check` passes on both Pythons, and the composition check finds one breach of each kind in its
     own tests.
   - Tests in a pseudo-terminal: the terminal is restored after `q`, `Ctrl+C`, SIGTERM and an exception;
     both arrow forms; a lone `Esc`; a press released elsewhere does nothing; a resize across 100
     columns; `Too small`; `NO_COLOR`; a wide character cut at the edge; an escape sequence in a text
-    drawn as plain characters; no byte written when nothing changed; the header's version, the manifest's.
+    drawn as plain characters; no byte written when nothing changed; the version read is the manifest's.
   - A test reads the targets drawn, and fails on a control of the narrow layout under 3 by 6 cells. Each
     later plan runs it on its own screens.
   - Widths: a combining mark, a joined emoji, one with a variation selector, a flag, each drawn next to a
@@ -521,7 +538,7 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     between them; a selection that moves, then leaves the list, with the detail open and closed; `o` and a
     click with a browser, without one, and without a display.
   - Screens compared cell by cell, colors and links included, at 48x40 and 120x40, for each state of §11
-    without quotas.
+    but the settings page's, without the quotas nor **Settings**.
   - In an isolated herdr session with the real `gh`: the same repositories and numbers as `gh search prs
     --author @me --state open --archived=false --sort updated --order desc --limit 30`, and the kept list
     on the screen within 300 ms of opening.
@@ -547,9 +564,9 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - No process of a command's group is left, a grandchild included, after a timeout, `q`, and the plugin's
     tab closed under it.
   - A signed-out `agy` opens no browser, on Linux. The PR says whether macOS was tried.
-  - Screens compared cell by cell, colors included, for every state of §11 but the settings page's, and
-    the wide layout at 100x10 with 8 agents, where everything can be scrolled to by keys and by wheel,
-    without a pull request too.
+  - Screens compared cell by cell, colors included, for every state of §11 but the settings page's,
+    without **Settings**, and the wide layout at 100x10 with 8 agents, where everything can be scrolled to
+    by keys and by wheel, without a pull request too.
   - In an isolated herdr session with the real commands (the settings' **Live stack**): each agent signed
     in on the host shows a share, the same as its command's own.
 - **Technical notes**:
@@ -565,12 +582,13 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   `kit.js`, its `source` the engine's function that measures a width, and the file is deleted.
 - **Temporary restrictions**: none; it lifts `MON-P2`'s and `MON-P3`'s.
 - **Acceptance**:
-  - Tests on the file: none yet, a directory missing, an unknown key kept, a change made by another
-    program while the page is open, a link followed, a file that cannot be written, one that is not JSON,
-    each key not valid, a 101st exclusion, `threshold` at 50, 82 and 100.
+  - Tests on the file: none yet, a directory missing, an unknown key kept, two screens that change the
+    same key in turn, a link followed, a file that cannot be written, one that stops being JSON, each key
+    not valid, a name in two cases, a 101st exclusion, `threshold` at 50, 82 and 100.
   - Tests with a stub `gh`: an account left out, then back with its repositories as they were; one named
     only by the settings; the order, for the list too; the answer that fails, and the one that comes after
-    the page closed; several changes, and one read when it closes.
+    the page closed; several changes, and one read when it closes; a read under way when a repository is
+    left out, and a new read that fails: its pull requests are never shown again.
   - In a pseudo-terminal, by keys and by pointer: each control, **Back** to the list and to a detail at the
     same place, and a resize between both layouts.
   - Screens compared cell by cell, colors included, for the three settings states of §11 and every state
