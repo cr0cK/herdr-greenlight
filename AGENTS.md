@@ -41,6 +41,3 @@ Squash merge with a Conventional Commits PR title. On `main`, release-please col
 release PR starting at `0.1.0` and keeps `pyproject.toml`, `uv.lock`, and `herdr-plugin.toml` in
 sync. Merging it publishes the tag and GitHub release. Leave the changelog and manifest to
 release-please.
-
-Before this repository goes public, run `gh-runner remove cr0cK/herdr-greenlight` on
-fractal, then delete `CI_RUNNER`. Otherwise a fork could run code on fractal.

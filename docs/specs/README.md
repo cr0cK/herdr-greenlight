@@ -12,10 +12,8 @@ delivery is recorded as stamps in its tracking issue.
   one minor version, and its `version` is that series, vX.Y.
 - **Commits and PR titles**: Conventional Commits, squash-merged; a spec PR is `docs:`, a plan PR is
   usually `feat:`.
-- **Sibling project**: [`herdr-sdp-viewer`](https://github.com/cr0cK/herdr-sdp-viewer), the owner's
-  other herdr plugin. Plugin practices follow it: Python 3.10+ with the standard library only,
-  `python3 bin/<script>.py` in the manifest, pytest with a stub `gh`, nothing personal in the code.
-  Repository practices (hooks, CI, releases) come from the `new-repo` template instead.
+- **Plugin practices**: Python 3.10+ with the standard library only, `python3 bin/<script>.py` in the
+  manifest, pytest with a stub `gh`, nothing personal in the code.
 - **Design**: a terminal screen, drawn by the plugin in cells, on a desktop terminal and on the
   phone through the `PLG` spec of the owner's phone app. `MON-P1`
   creates the design system: `bin/greenlight/ui/`, its components and `tokens.py`.
