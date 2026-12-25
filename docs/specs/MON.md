@@ -94,9 +94,9 @@ be read on any machine that runs herdr, and on a phone, where
 ## 4. Touch, mouse and keys
 
 - Everything can be done by tapping. A target acts on release, when the press began on it.
-- A control in the narrow layout is at least 3 rows tall and 6 columns wide, its blank cells
-  included. The header is 3 rows tall, and so is each pull request. A link inside a description is as
-  small as its text.
+- A control in the narrow layout is at least 3 rows tall and 6 columns wide, its blank cells included,
+  or 2 rows on the settings page (§9). The header is 3 rows tall, and so is each pull request. A link
+  inside a description is as small as its text.
 - **A tap on a pull request** opens its detail; in the wide layout, it shows it on the right.
 - **The wheel**, which is what a drag on the phone sends (`PLG` §6), scrolls what is under the pointer,
   one row for each step.
@@ -305,9 +305,9 @@ be read on any machine that runs herdr, and on a phone, where
 - **Due**: the pull requests, at opening and every 2 minutes; an agent's quota, at opening when its
   last try is over 5 minutes old, and every hour. **Refresh** and `r` read everything at once.
 - Reads run in the background: the screen never waits for one, and each agent's result shows as it
-  comes. A read already under way is not started twice; a refresh asked for meanwhile joins it. But
-  a read of the pull requests started with another `exclude` than the present one is dropped, its answer
-  neither shown nor kept, and a new one starts.
+  comes. A read already under way is not started twice; a refresh asked for meanwhile joins it. But a
+  read of the pull requests started with another `author` or `exclude` than the present one is dropped,
+  its answer neither shown nor kept, and a new one starts.
 - Ages and durations are redrawn every 30 seconds. Nothing is written to the terminal when nothing
   changed.
 - **Kept** in the state directory: the last list, and each agent's last reading, the outcome of its last
@@ -363,11 +363,15 @@ be read on any machine that runs herdr, and on a phone, where
 
 ### The settings page
 
-- **Settings** or `s` opens it, over both columns in the wide layout, and reads the file again. **Back**,
-  `Esc` or `←` returns to what was shown, at the same place. It scrolls as one page, at most 60 columns
-  wide, and keeps what it shows on a resize. (`SETTINGS`, `WIDE-SETTINGS`)
-- A control takes 3 rows in the narrow layout, its text on the middle one, for a finger; 2 in the wide
-  one, its text on the first.
+- **Settings** or `s` opens it, over both columns in the wide layout. **Back**, `Esc` or `←` returns to
+  what was shown, at the same place; when that was a detail emptied meanwhile, to the home page, or to
+  the list in the wide layout. It scrolls as one page, at most 60 columns wide, and keeps what it shows
+  on a resize. (`SETTINGS`, `WIDE-SETTINGS`)
+- **Opening it reads the file again**, and what it says applies at once, as at the plugin's opening, its
+  errors shown or cleared. When `author` or `exclude` is no longer the list's, that is a change like one
+  made on the page.
+- A control takes 2 rows, its text on the first, and a box is a target over the whole width up to the
+  arrows. A wrong tap costs one more tap, so the rows are closer than elsewhere (§4).
 - It has two sections:
   - **Agents**: a box for each built-in agent found on the host, `[x]` when it is read, then
     `Yellow from <n> %` with **−** and **+**, by 5, to the next multiple of 5, from 50, which has no **−**,
@@ -390,8 +394,9 @@ be read on any machine that runs herdr, and on a phone, where
   - A new order sorts the list again, with nothing to read. An agent shown again is read at once, its last
     try however recent.
   - An account or a repository changed empties the list, kept one included, and the detail with it. The
-    pull requests are read again, once, when the page closes, and read `Loading…` until then. When that
-    read fails, its message is alone: what was left out never comes back.
+    pull requests are read again, once, when the page closes, never while it is open, and read
+    `Loading…` until then. When that read fails, its message is alone: what was left out never comes
+    back.
 - **What cannot be changed** is said in its place, and the file is left as it is (`SETTINGS-ERROR`):
   - a key that is not valid shows its line: for `hide_agents` in place of the boxes, for `threshold` in
     place of its row, for `author` or `exclude` in place of the accounts and repositories. For `order`, it
@@ -491,9 +496,10 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - Tests in a pseudo-terminal: the terminal is restored after `q`, `Ctrl+C`, SIGTERM and an exception;
     both arrow forms; a lone `Esc`; a press released elsewhere does nothing; a resize across 100
     columns; `Too small`; `NO_COLOR`; a wide character cut at the edge; an escape sequence in a text
-    drawn as plain characters; no byte written when nothing changed; the version read is the manifest's.
-  - A test reads the targets drawn, and fails on a control of the narrow layout under 3 by 6 cells. Each
-    later plan runs it on its own screens.
+    drawn as plain characters; no byte written when nothing changed.
+  - A test that the version read is the manifest's.
+  - A test reads the targets drawn, and fails on a control of the narrow layout under 3 by 6 cells, 2 by
+    6 on the settings page. Each later plan runs it on its own screens.
   - Widths: a combining mark, a joined emoji, one with a variation selector, a flag, each drawn next to a
     target, at the cell herdr gives in the attached stream.
   - In an isolated herdr session (the settings' **Live stack**): the action opens the popup, and the entry
@@ -589,8 +595,11 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     only by the settings; the order, for the list too; the answer that fails, and the one that comes after
     the page closed; several changes, and one read when it closes; a read under way when a repository is
     left out, and a new read that fails: its pull requests are never shown again.
-  - In a pseudo-terminal, by keys and by pointer: each control, **Back** to the list and to a detail at the
-    same place, and a resize between both layouts.
+  - The file changed by an editor, then the page opened and closed: `exclude` with another repository, and an
+    `exclude` that was not valid, now fixed.
+  - In a pseudo-terminal, by keys and by pointer: each control, **Back** to the list, to a detail at the
+    same place and from a detail emptied meanwhile, the version drawn, and a resize between both
+    layouts.
   - Screens compared cell by cell, colors included, for the three settings states of §11 and every state
     whose header has the button.
   - In an isolated herdr session with the real `gh`, attached at 48x40: leaving out one repository takes its

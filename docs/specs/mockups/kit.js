@@ -5,7 +5,7 @@ window.KIT = {
   // MON-P1 sets tokensSource when it creates bin/greenlight/ui/tokens.py.
   rules: [
     {
-      rule: 'A tap target in the narrow layout is at least 3 rows by 6 columns.',
+      rule: 'A tap target in the narrow layout is at least 3 rows by 6 columns, 2 rows on the settings page.',
       check(el) {
         if (el.closest('x-page[layout="wide"]')) return false;
         if (!el.matches('x-button, x-toggle, x-pull-request, [data-goto]')) return false;
