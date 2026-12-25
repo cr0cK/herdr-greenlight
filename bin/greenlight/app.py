@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from greenlight.browser import NO_BROWSER_MESSAGE, find_browser, open_url
@@ -25,7 +25,14 @@ from greenlight.events import (
     TaskResult,
     TimerEvent,
 )
-from greenlight.gh import GH_TIMEOUT_S, FetchResult, active_gh_user, fetch_pull_requests
+from greenlight.gh import (
+    GH_TIMEOUT_S,
+    FetchResult,
+    Repositories,
+    active_gh_user,
+    fetch_pull_requests,
+    fetch_repositories,
+)
 from greenlight.loop import LoopContext, run_loop
 from greenlight.markdown import parse_markdown
 from greenlight.process import ProcessTracker
@@ -40,6 +47,8 @@ from greenlight.prs import (
 )
 from greenlight.quota_monitor import QuotaMonitor
 from greenlight.quotas import EXPIRED, window_label
+from greenlight.settings_io import SettingsQueue
+from greenlight.settings_page import SettingsPage
 from greenlight.store import PRS_FILENAME, SnapshotWriter, load_pr_snapshot, state_dir_from_env
 from greenlight.ui import (
     AgentName,
@@ -145,6 +154,10 @@ class MonitorApp:
         self._config_path = config_path_from_env(self._env) if config_result is None else None
         self._config_result = config_result or ConfigResult()
         self._refresh_on_open = False
+        self._settings_queue = SettingsQueue(config_path_from_env(self._env))
+        self.settings: SettingsPage | None = None
+        self._deferred_refresh = False
+        self._search_seq = 0
 
         self._list_scroll = ScrollState()
         self._detail_scroll = ScrollState()
@@ -238,6 +251,13 @@ class MonitorApp:
 
     def on_stop(self) -> None:
         self.process_tracker.stop_all()
+        previous = self._config_result
+        for result in self._settings_queue.close():
+            # A quit can overtake a successful save's notification.
+            if result.blocks_prs or _filter_key(previous.config) != _filter_key(result.config):
+                self._snapshot_writer.clear()
+            self.quotas.retain_config(result.config)
+            previous = result
         self._snapshot_writer.close()
         self.quotas.close()
 
@@ -245,6 +265,7 @@ class MonitorApp:
     def is_refreshing(self) -> bool:
         return (
             self._config_path is not None
+            or bool(self._settings_queue.pending)
             or self.quotas.busy
             or self._forced_refreshing
             or self._fetch_in_flight is not None
@@ -269,6 +290,8 @@ class MonitorApp:
         if config_result.blocks_prs:
             self._fetch_in_flight = None
             self._cache_token += 1
+            self._clear_pr_list()
+            self._deferred_refresh = False
             ctx.cancel_timer("pr_refresh")
             return
 
@@ -282,7 +305,7 @@ class MonitorApp:
                 ctx.set_timer("pr_refresh", self._refresh_interval_s, repeat=True)
                 self._refresh_prs(ctx)
         elif prev_cfg.order != new_cfg.order and self._raw_prs:
-            self._regroup(layout=layout_for(ctx.cols, ctx.rows))
+            self._regroup(layout=self._last_layout)
 
     def request_refresh(self, ctx: LoopContext) -> None:
         if self._config_path is not None:
@@ -295,6 +318,10 @@ class MonitorApp:
         """Start a PR fetch or join one already running with the same author and exclude."""
         if self._config_result.blocks_prs:
             return
+        if self.settings or self._settings_queue.pending:
+            self._deferred_refresh = True
+            return
+        self._deferred_refresh = False
         cfg = self._config_result.config
         key = _filter_key(cfg)
         if self._fetch_in_flight is not None:
@@ -327,7 +354,8 @@ class MonitorApp:
         ctx.submit(f"pr_fetch:{token}", _run)
 
     def _clear_pr_list(self) -> None:
-        self._snapshot_writer.cancel_pending()
+        self._snapshot_writer.clear()
+        self._wide_focus = "list"
         self._raw_prs = ()
         self._groups = ()
         self._ordered_prs = []
@@ -454,8 +482,17 @@ class MonitorApp:
         if clear_error:
             self._pr_error = None
         self._regroup(layout=layout)
+        page = self.settings
+        if page and (page.result is None or page.search or page.repositories.error):
+            page.repositories = replace(page.repositories, names=self._known_repositories(), viewer=self._viewer_login)
+            self._sync_settings()
+
+    def _known_repositories(self) -> tuple[str, ...]:
+        return tuple(f"{pr.owner}/{pr.repo}" for pr in self._raw_prs)
 
     def _scroll_for(self, region_id: str) -> ScrollState | None:
+        if region_id == "settings" and self.settings:
+            return self.settings.scroll
         if region_id in ("main", "list"):
             return self._list_scroll
         if region_id == "detail":
@@ -566,7 +603,9 @@ class MonitorApp:
 
     def on_event(self, event: Event, ctx: LoopContext) -> None:
         if isinstance(event, ResizeEvent):
-            self._handle_resize(event.cols, event.rows)
+            self._layout_dirty = True
+            if not self.settings:
+                self._handle_resize(event.cols, event.rows)
             return
 
         if isinstance(event, TimerEvent):
@@ -602,8 +641,83 @@ class MonitorApp:
         if isinstance(event, KeyEvent):
             self._handle_key(event.key, ctx)
 
+    def _sync_settings(self) -> None:
+        page = self.settings
+        if not page or page.result is None:
+            return
+        # A completed write may have picked up other edits. Replay only outstanding
+        # intents over that new baseline, including a second tap on the same row.
+        result = self._config_result
+        for job in self._settings_queue.pending:
+            if job.change and job.change.key not in result.invalid_keys:
+                result = replace(result, config=job.change.preview(result.config))
+        page.update(result, self.quotas.found)
+        self._layout_dirty = True
+
+    def _search_repositories(self, ctx: LoopContext) -> None:
+        page = self.settings
+        if not page or self._config_result.blocks_prs:
+            return
+        author = self._config_result.config.author
+        self._search_seq += 1
+        page.search = f"repositories:{self._search_seq}"
+        ctx.submit(page.search, lambda: fetch_repositories(self.process_tracker, author, self._env, self._gh_timeout))
+
+    def _settings_result(self, key: str, ctx: LoopContext) -> None:
+        outcome = self._settings_queue.finish(key, ctx)
+        if not outcome:
+            return
+        page = self.settings
+        previous = self._config_result
+        if outcome.result:
+            self.apply_config(outcome.result, ctx)
+        if page and (page.opening == key or page.result is not None):
+            opening = page.opening == key
+            if opening:
+                page.version = outcome.version
+                page.result = self._config_result
+            if not self._settings_queue.pending:
+                page.message = outcome.message
+            author_changed = previous.config.author.lower() != self._config_result.config.author.lower()
+            if opening or author_changed or previous.blocks_prs != self._config_result.blocks_prs:
+                page.search = None
+                if author_changed or previous.blocks_prs:
+                    page.repositories = Repositories()
+                    page.restored.clear()
+                self._search_repositories(ctx)
+            self._sync_settings()
+        if self._deferred_refresh and not self.settings and not self._settings_queue.pending:
+            self._refresh_prs(ctx)
+        self._layout_dirty = True
+
+    def _settings_action(self, key: str, ctx: LoopContext, target: str | None = None) -> None:
+        if not self.settings:
+            return
+        if key in ("esc", "left", "back"):
+            self.settings = None
+            self._handle_resize(ctx.cols, ctx.rows)
+            if self._deferred_refresh:
+                self._refresh_prs(ctx)
+            return
+        region = self._ensure_region(ctx, "settings")
+        change = self.settings.act(key, region, target)
+        if change:
+            self._settings_queue.submit(ctx, change)
+        self._layout_dirty = True
+
     def _handle_task_result(self, event: TaskResult, ctx: LoopContext) -> None:
-        if event.key == "config" and self._config_path is not None:
+        if event.key.startswith("settings:"):
+            self._settings_result(event.key, ctx)
+            return
+        if event.key.startswith("repositories:"):
+            page = self.settings
+            if page and page.search == event.key:
+                page.search = None
+                answer = event.value if not event.error else Repositories(error="gh failed: unexpected response")
+                page.repositories = replace(page.repositories, error=answer.error) if answer.error else answer
+                self._sync_settings()
+            return
+        if event.key == "config" and self._config_path is not None and not self._settings_queue.pending:
             self._config_path = None
             self._config_result = (
                 event.value
@@ -615,6 +729,8 @@ class MonitorApp:
             return
         if event.key.startswith(("discover:", "quota:")):
             self.quotas.result(event, ctx)
+            if event.key.startswith("discover:"):
+                self._sync_settings()
             self._layout_dirty = True
             return
         if event.key == "open_browser":
@@ -633,7 +749,7 @@ class MonitorApp:
             if payload.filter_key != _filter_key(self._config_result.config):
                 return
             if payload.snapshot is not None:
-                self._apply_snapshot(payload.snapshot, layout=layout_for(ctx.cols, ctx.rows), clear_error=False)
+                self._apply_snapshot(payload.snapshot, layout=self._last_layout, clear_error=False)
             return
 
         if event.key != "pr_fetch" and not event.key.startswith("pr_fetch:"):
@@ -661,7 +777,7 @@ class MonitorApp:
             return
         if res.snapshot is not None:
             # Show immediately on the event loop; persist asynchronously off-thread (MON §8).
-            self._apply_snapshot(res.snapshot, layout=layout_for(ctx.cols, ctx.rows))
+            self._apply_snapshot(res.snapshot, layout=self._last_layout)
             self._snapshot_writer.schedule(res.snapshot)
         elif res.error is not None:
             self._pr_error = res.error
@@ -671,6 +787,12 @@ class MonitorApp:
         action = event.target.action
         layout = layout_for(ctx.cols, ctx.rows)
 
+        if self.settings:
+            self._settings_action(action, ctx, event.target.payload)
+            return
+        if action == "settings":
+            self._handle_key("s", ctx)
+            return
         if action == "refresh":
             self.request_refresh(ctx)
             return
@@ -729,6 +851,15 @@ class MonitorApp:
         if key in ("q", "ctrl+c"):
             ctx.quit(0)
             return
+        if self.settings:
+            self._settings_action(key, ctx)
+            return
+        if key == "s":
+            opening = self._settings_queue.submit(ctx)
+            known = self._known_repositories()
+            self.settings = SettingsPage(opening, repositories=Repositories(known, self._viewer_login))
+            self._layout_dirty = True
+            return
         if key == "r":
             self.request_refresh(ctx)
             return
@@ -739,6 +870,10 @@ class MonitorApp:
                 ctx.quit(0)
             return
 
+        if self._settings_queue.changing_filters:
+            if key == "esc":
+                ctx.quit(0)
+            return
         on_detail = self._is_reading_detail(layout)
         if key == "o":
             target_pr = self._shown_detail_pr() if (on_detail or layout == "wide") else self._selected_pr()
@@ -987,6 +1122,9 @@ class MonitorApp:
         return quota_section(rows or [Message(NO_AGENT_MESSAGE, scroll_key="quota:empty")])
 
     def view(self, ctx: LoopContext) -> Page:
+        if self.settings:
+            self._layout_dirty = False
+            return self.settings.view(wide=layout_for(ctx.cols, ctx.rows) == "wide")
         now = self._now_fn()
         layout = layout_for(ctx.cols, ctx.rows)
         if layout in ("narrow", "wide"):
@@ -1000,7 +1138,8 @@ class MonitorApp:
         )
         footer = Message(self._footer_message, tone="warning") if self._footer_message else None
 
-        if not is_wide and self._narrow_page == "detail" and self._detail_pr is not None:
+        changing_filters = self._settings_queue.changing_filters
+        if not changing_filters and not is_wide and self._narrow_page == "detail" and self._detail_pr is not None:
             pr = self._detail_pr
             self._sync_detail_scroll_owner(pr)
             header = Header(
@@ -1018,8 +1157,22 @@ class MonitorApp:
         age_text = "" if self._config_result.blocks_prs else format_header_age(self._fetched_at, now, wide=is_wide)
         header = Header(
             age=age_text,
-            actions=[Button(refresh_label, action="refresh", variant="secondary")],
+            actions=[
+                Button("Settings", action="settings", variant="secondary"),
+                Button(refresh_label, action="refresh", variant="secondary"),
+            ],
         )
+
+        if changing_filters:
+            # Back can beat the save notification. Keep the old scroll and detail
+            # untouched for a failed save, but never flash a newly excluded PR.
+            loading = Viewport(children=[Message(LOADING_MESSAGE)], region_id="loading")
+            quotas = Viewport(children=self.build_quota_components(now), region_id="quotas")
+            if is_wide:
+                return Page(header=header, wide=Columns(left=loading, right=quotas, focus="list"))
+            return Page(
+                header=header, narrow=Viewport(children=[*quotas.children, *loading.children], region_id="loading")
+            )
 
         if is_wide:
             left_children = self.build_pr_list_components(wide=True, now=now)

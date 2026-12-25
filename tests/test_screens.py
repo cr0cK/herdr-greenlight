@@ -88,7 +88,8 @@ class ExpectedScreen:
 
     def header_home(self, *, age: str = "", action: str = "Refresh", wide: bool = False) -> None:
         self.put(1, 2, "Greenlight", S_ACCENT_B)
-        if age:
+        self.put(1, self.cols - 23, "Settings", S_ACCENT_B)
+        if age and self.cols >= 46:
             self.put(1, 2 + len("Greenlight") + (2 if wide else 1), age, S_MUTED)
         self.put(1, self.cols - 2 - len(action), action, S_ACCENT_B)
         self.put(2, 0, "─" * self.cols, S_MUTED)
@@ -596,11 +597,15 @@ def test_screen_home_scrolled_and_quota_problems():
         exp.assert_matches(grid)
 
 
-def test_screen_home_compact_36_and_47():
+@pytest.mark.parametrize("refreshing", [False, True])
+def test_screen_home_compact_36_and_47(refreshing):
     for width in (36, 47):
-        grid, _ = render_state("HOME", cols=width)
+        app, _, _ = build_state_app("HOME")
+        app._forced_refreshing = refreshing
+        grid = Grid(width, 40)
+        app.view(_make_ctx(width, 40)).render(grid)
         exp = ExpectedScreen(width, 40)
-        exp.header_home(age="2 min ago")
+        exp.header_home(age="2 min ago", action="Refreshing…" if refreshing else "Refresh")
         _quota_rows(exp)
         _fill_sample_pr_list(exp, start_row=14, width=width, max_row=40)
         exp.assert_matches(grid)
@@ -1073,3 +1078,55 @@ def test_long_quota_label_minimum_bar_and_wrapped_expiry():
     exp.put(1, 10, "reset · waiting for a new", S_MUTED)
     exp.put(2, 10, "reading", S_MUTED)
     exp.assert_matches(grid)
+
+
+@pytest.mark.parametrize(
+    ("state", "width"),
+    [("SETTINGS", 48), ("SETTINGS-ERROR", 48), ("WIDE-SETTINGS", 120), ("SETTINGS", 36), ("SETTINGS", 47)],
+)
+def test_screen_settings(state, width):
+    app, _, rows = build_state_app(state)
+    version = "v0.10.0" if width < 48 else "v0.1.0"
+    app.settings.version = version
+    grid = Grid(width, rows)
+    frame = app.view(_make_ctx(width, rows)).render(grid)
+    exp = ExpectedScreen(width, rows)
+    exp.header_detail("Settings")
+    exp.put(1, width - 2 - len(version), version, S_MUTED)
+    w = min(60, width)
+    exp.heading(4, 0, w, "Agents")
+
+    def box(y, label, kind="agent", checked=True, arrows=""):
+        x = 4 if kind == "repository" else 2
+        exp.put(y, x, "[x]" if checked else "[ ]", S_SUCCESS_B if checked else S_MUTED_B)
+        exp.put(y, x + 4, label, S_STRONG if kind == "account" else S_FG)
+        if "↑" in arrows:
+            exp.put(y, w - 9, "↑", S_ACCENT_B)
+        if "↓" in arrows:
+            exp.put(y, w - 3, "↓", S_ACCENT_B)
+
+    box(5, "Claude")
+    box(7, "Codex")
+    box(9, "Antigravity", checked=False)
+    exp.heading(13, 0, w, "Accounts and repositories")
+    box(14, "avery", "account", arrows="↓")
+    if state == "SETTINGS-ERROR":
+        exp.put(11, 2, "config.json: threshold is not valid.", S_WARNING)
+        box(16, "acme", "account", arrows="↑")
+        exp.put(18, 2, "Could not reach GitHub.", S_DANGER)
+    else:
+        exp.put(11, 2, "Yellow from ", S_FG)
+        exp.put(11, 14, "80 %", S_WARNING_B)
+        exp.put(11, w - 9, "\u2212", S_ACCENT_B)
+        exp.put(11, w - 3, "+", S_ACCENT_B)
+        box(16, "icebox", "repository", False)
+        box(18, "reed", "repository")
+        box(20, "acme", "account", arrows="↑↓")
+        box(22, "sprig", "repository")
+        box(24, "twill", "repository")
+        box(26, "orbit", "account", False, "↑")
+        if state == "WIDE-SETTINGS":
+            exp.put(20, 0, "▌", S_ACCENT)
+    exp.assert_matches(grid)
+    assert frame.region("settings").cols == w
+    assert_narrow_targets_valid(grid.targets, settings_page=True, regions=frame.regions)

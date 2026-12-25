@@ -54,6 +54,7 @@ from greenlight.ui.tokens import (
     MIDDLE_DOT,
     MIN_COLS,
     MIN_ROWS,
+    MIN_SETTINGS_TAP_ROWS,
     MIN_TAP_COLS,
     MIN_TAP_ROWS,
     MINUS_SIGN,
@@ -69,6 +70,7 @@ from greenlight.ui.tokens import (
     RULE_CHAR,
     SELECTION_ACTIVE_CHAR,
     SELECTION_INACTIVE_CHAR,
+    SETTINGS_WIDTH,
     SIGN_WIDTH,
     STATUS_META,
     TASK_CHECKED_MARKER,
@@ -148,6 +150,8 @@ class Button:
     target_id: str | None = None
     scroll_key: str | None = None
 
+    size: Literal["standard", "adjustment"] = "standard"
+
     def _id(self) -> str:
         if self.target_id is not None:
             return self.target_id
@@ -156,11 +160,19 @@ class Button:
         return f"button:{self.action!r}:payload={_semantic_key(self.payload)}:url={self.url!r}"
 
     def measure(self, width: int) -> int:
+        if self.size == "adjustment":
+            return MIN_SETTINGS_TAP_ROWS
         if self.variant == "primary":
             return PRIMARY_BUTTON_ROWS
         return MIN_TAP_ROWS
 
     def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
+        if self.size == "adjustment":
+            grid.put_text(row, col + width - INSET_X - 1, self.label, style=style_for("accent_strong"))
+            grid.register_target(
+                HitTarget(self._id(), row, col, MIN_SETTINGS_TAP_ROWS, width, self.action, self.payload)
+            )
+            return MIN_SETTINGS_TAP_ROWS
         if self.variant == "primary":
             usable = max(MIN_TAP_COLS, width - 2 * INSET_X)
             btn_w = min(PRIMARY_BUTTON_WIDTH, usable)
@@ -1572,9 +1584,9 @@ class ScrollState:
     def page(self, direction: int, region: ViewportRegion | None) -> bool:
         return region is not None and self.step(direction * max(1, region.rows), region)
 
-    def page_item_step(self, region: ViewportRegion | None) -> int:
+    def page_item_step(self, region: ViewportRegion | None, *, settings: bool = False) -> int:
         rows = region.rows if region is not None else self._viewport_rows
-        return max(1, rows // PR_ROW_HEIGHT)
+        return max(1, rows // (MIN_SETTINGS_TAP_ROWS if settings else PR_ROW_HEIGHT))
 
     def to_start(self) -> bool:
         changed = self.offset != 0
@@ -1873,3 +1885,76 @@ class Page:
             self.footer.draw(grid, body_top + body_height, 0, grid.cols)
 
         return FrameInfo(layout=layout, regions=tuple(grid.regions))
+
+
+@dataclass(frozen=True)
+class Settings(Viewport):
+    """Keep adjustments near their labels, even on a wide screen."""
+
+    def measure_region(self, row: int, col: int, height: int, width: int) -> ViewportRegion:
+        return super().measure_region(row, col, height, min(width, SETTINGS_WIDTH))
+
+    def draw(self, grid: Grid, row: int, col: int, height: int, width: int) -> ViewportRegion:
+        return super().draw(grid, row, col, height, min(width, SETTINGS_WIDTH))
+
+
+@dataclass(frozen=True)
+class Toggle:
+    label: str
+    kind: Literal["agent", "account", "repository"]
+    checked: bool
+
+    def draw(self, grid: Grid, row: int, col: int, width: int) -> None:
+        inset = INSET_X * (2 if self.kind == "repository" else 1)
+        marker = "[x]" if self.checked else "[ ]"
+        style = style_for("success_strong" if self.checked else "muted_strong")
+        start = inset + grid.put_text(row, col + inset, marker, style=style) + 1
+        grid.put_text(
+            row,
+            col + start,
+            # Configured names are ASCII and may be much longer than a terminal line.
+            truncate_visible(self.label[:width], width - start - INSET_X),
+            style=style_for("strong" if self.kind == "account" else "fg"),
+        )
+
+
+@dataclass(frozen=True)
+class Threshold:
+    percent: int
+
+    def draw(self, grid: Grid, row: int, col: int, width: int) -> None:
+        start = col + INSET_X
+        start += grid.put_text(row, start, "Yellow from ", style=style_for("fg"))
+        grid.put_text(row, start, f"{self.percent} %", style=style_for("warning_strong"))
+
+
+@dataclass(frozen=True)
+class Setting:
+    control: Toggle | Threshold
+    scroll_key: str
+    selected: bool = False
+    first: bool = False
+    second: bool = False
+
+    def measure(self, width: int) -> int:
+        return MIN_SETTINGS_TAP_ROWS
+
+    def draw(self, grid: Grid, row: int, col: int, width: int) -> int:
+        if self.selected:
+            grid.put_text(row, col, SELECTION_ACTIVE_CHAR, style=style_for("accent"))
+        labels = (MINUS_SIGN, "+") if isinstance(self.control, Threshold) else ("↑", "↓")
+        limit = width
+        for slot, enabled in enumerate((self.first, self.second)):
+            if enabled:
+                start = width - (2 - slot) * MIN_TAP_COLS
+                limit = min(limit, start)
+                button = Button(
+                    labels[slot], ("-", "+")[slot], variant="secondary", size="adjustment", payload=self.scroll_key
+                )
+                button.draw(grid, row, col + start, MIN_TAP_COLS)
+        self.control.draw(grid, row, col, limit)
+        if isinstance(self.control, Toggle):
+            grid.register_target(
+                HitTarget(self.scroll_key, row, col, MIN_SETTINGS_TAP_ROWS, limit, "space", self.scroll_key)
+            )
+        return MIN_SETTINGS_TAP_ROWS

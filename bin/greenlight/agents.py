@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 from collections.abc import Mapping
 from contextlib import ExitStack, suppress
@@ -128,6 +129,7 @@ def read_agent(
     state: Path | None,
     *,
     timeout: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Answer:
     kind, command = agent.type, agent.command
     if not path or agent.added:
@@ -186,6 +188,7 @@ def read_agent(
                 timeout=timeout if timeout is not None else (15 if kind == "codex" else 30),
                 request=_requests() if kind == "codex" else None,
                 receive=receive,
+                cancel=cancel,
             )
     except (OSError, ValueError) as exc:
         return Answer("failed", f"could not start: {first_line(str(exc))}")

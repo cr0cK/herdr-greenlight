@@ -27,9 +27,14 @@ command = "cr0ck.greenlight.open"
 description = "Greenlight: pull requests and agent quotas"
 ```
 
-Press `prefix+alt+g` to open the full-screen popup. Press `q`, `Esc`, or `Ctrl+C` to close it.
+Press `prefix+alt+g` to open the full-screen popup. Press `q` or `Ctrl+C` to close it, or `Esc` from the list.
 
 ## Configuration
+
+Tap **Settings** or press `s` to choose agents, set the yellow warning threshold, reorder accounts,
+or leave out accounts and repositories. Tap a box or use `↑` and `↓` then `Space` or `Enter`.
+Use `-` and `+` to adjust the threshold or move an account. Each change saves immediately.
+**Back**, `Esc`, or `←` returns to the previous screen. A filter change reloads the list on return.
 
 Settings live in an optional `config.json` inside `herdr plugin config-dir cr0ck.greenlight`. Without
 it, defaults apply.
