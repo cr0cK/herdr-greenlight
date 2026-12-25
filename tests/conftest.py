@@ -131,6 +131,12 @@ class PtySession:
             self.read_chunk(max(0.0, deadline - time.monotonic()))
         return bytes(self.buf[start_len:])
 
+    def settle(self) -> None:
+        """Read until the screen goes quiet: macOS delivers one frame in several reads."""
+        deadline = time.monotonic() + 5.0
+        while self.collect_for(0.2):
+            assert time.monotonic() < deadline, "the screen never went quiet"
+
     def termios_attrs(self) -> list:
         return tty_attrs(self.master_fd)
 

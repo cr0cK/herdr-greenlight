@@ -9,9 +9,10 @@ import time
 from pathlib import Path
 
 from conftest import GL_SCRIPT
-from greenlight.browser import browser_command
 from greenlight.store import save_pr_snapshot
 from screen_dump import sample_snapshot
+
+BROWSER = "open" if sys.platform == "darwin" else "xdg-open"
 
 
 def _write_exe(path: Path, body: str) -> Path:
@@ -297,7 +298,7 @@ def test_pty_open_browser_present_missing_failing_and_no_display(spawn_pty, tmp_
     opened_log = tmp_path / "opened.log"
     _install_gh_sequence(bin_ok, tmp_path / "s1", [payload])
     _write_exe(
-        bin_ok / browser_command(),
+        bin_ok / BROWSER,
         f"import sys\nopen({str(opened_log)!r}, 'a').write(sys.argv[1] + '\\n')\nsys.exit(0)\n",
     )
     pty1 = spawn_pty(
@@ -356,7 +357,7 @@ def test_pty_open_browser_present_missing_failing_and_no_display(spawn_pty, tmp_
     # 4. With a browser that fails: the same, once it has failed.
     bin_fails = tmp_path / "bin-fails"
     _install_gh_sequence(bin_fails, tmp_path / "s4", [payload])
-    _write_exe(bin_fails / browser_command(), "import sys\nsys.exit(3)\n")
+    _write_exe(bin_fails / BROWSER, "import sys\nsys.exit(3)\n")
     pty4 = spawn_pty(
         [sys.executable, str(GL_SCRIPT), "monitor"],
         cols=120,
