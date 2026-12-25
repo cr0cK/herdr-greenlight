@@ -3,6 +3,7 @@ code: MON
 status: done
 version: v0.1
 created: 2026-12-24
+amended: [v0.2]
 tracking: "#4"
 design-read: ab212b2
 ---
@@ -82,19 +83,20 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
   - in the header, the age goes, then one of the two blank cells before **Refresh**; on the settings page,
     the version;
   - on a quota's line, the word `resets`, then cells of the bar, down to 5, then the word `in`;
-  - on a pull request's second line, the labels, then the end of the repository's name.
+  - on a pull request's second line, at any width, the labels, then the counts, from the last, but the one
+    that names a failed or pending status, then the end of the repository's name.
 - What is not in the header nor in the list goes on to the lines below, at any width, whole pieces at a
   time: the labels of a detail, its state, author and age, its additions and deletions after the branches,
   the counts of the CI, and the words of a message. Only a piece longer than a line is cut (below).
 - **Colors** come from the terminal's own 16, so the screen follows the desktop's theme and the
   phone's. The background is the terminal's own everywhere, since the 16 hold no tint of it, but under a
-  label, and under **Open on GitHub**, drawn in reverse. Only a label has a color of its own (§5). A
-  color never says something alone: a sign or a word says it too.
-- **Each role has its color**, held by `tokens.py`: accent cyan; success and additions green; warning, draft
-  and the pending yellow; danger and deletions red; branches and code magenta; a link blue and
+  label or a badge, and under **Open on GitHub**, drawn in reverse. Only a label, a badge and a status sign
+  have a color of their own (§5). A color never says something alone: a sign or a word says it too.
+- **Each role has its color**, held by `tokens.py`: accent cyan; success and additions green; warning, a detail's
+  `Draft` and the pending yellow; danger and deletions red; branches and code magenta; a link blue and
   underlined. Strong text is the default color in bold, muted text the default one dim, since a theme's
   bright black can be unreadable. All are the normal colors, never the bright ones.
-- With `NO_COLOR` set, no color is written, a label's included, which is then drawn in reverse, as **Open on
+- With `NO_COLOR` set, no color is written, a label's or a badge's included, which is then drawn in reverse, as **Open on
   GitHub** is. Bold, dim, italic, underline and reverse stay.
 - **Text from outside** (titles, labels, names, descriptions, messages of a command) has its control
   characters removed before it is drawn, so it can never drive the terminal. A line break in a
@@ -165,22 +167,36 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
   others by name; the accounts of `order` (§9) come before them all, as it says. A group is sorted by last
   update.
 - A pull request takes 3 rows, the third blank:
-  - the status sign, `#<number>` and the title;
-  - the repository without its owner, `Draft` when it is one, `CI <passed>/<total>` in the status
-    color, the age of the last update, then as many labels as fit, then `+<n>` for the others.
+  - the status sign, a `#<number>` badge, the title in bold, and at the right edge a
+    `CI <passed>/<total>` badge in the status color;
+  - the repository without its owner, a `Draft` or `Ready` badge, a badge for each count that is not zero
+    (`<n> failed`, `<n> pending`, `<n> skipped`, `<n> cancelled`), then as many labels as fit, then `+<n>`
+    for the others, and at the right edge the age of the last update.
+- **A badge** is white bold text on a filled background, which ends in half cells, as a label's does. Its
+  colors, and the signs', are those of Greenlight, with a brighter red sign, the same in every theme:
+
+  | Color | Badge | Sign |
+  |---|---|---|
+  | Number | `#3c5268` | |
+  | Ready | `#315b7e` | |
+  | Green | `#276746` | `#26a269` |
+  | Yellow | `#805d0c` | `#e5a50a` |
+  | Red | `#922c31` | `#e01b24` |
+  | Grey: `Draft`, skipped, cancelled, and a status in grey | `#55565e` | `#77767b` |
+
 - A label has its GitHub color as background, and dark or light text by its brightness (over 150 on
   ITU-R BT.601's 0 to 255 scale: dark). A missing or malformed color reads as a neutral badge.
 - **The status**, from the checks of the last commit:
 
   | Status | Sign | When |
   |---|---|---|
-  | Checks failed | `✗` red | at least one failed |
+  | Checks failed | `●` red | at least one failed |
   | Checks in progress | `●` yellow | else, one is pending, or unknown |
-  | Checks cancelled | `⊘` dim | else, one was cancelled |
-  | Checks green | `✓` green | else, at least one passed |
-  | Checks skipped | `–` dim | every one was skipped |
-  | No checks | `·` dim | there is none; the row reads `No checks` in place of the count |
-  | Checks unavailable | `?` dim | before any other: GitHub answered with an error on any of them; the row reads `CI ?` |
+  | Checks cancelled | `⊘` grey | else, one was cancelled |
+  | Checks green | `●` green | else, at least one passed |
+  | Checks skipped | `–` grey | every one was skipped |
+  | No checks | `●` grey | there is none; the badge reads `No CI` |
+  | Checks unavailable | `?` grey | before any other: GitHub answered with an error on any of them; the badge reads `CI ?` |
 
   - Failed: a conclusion `FAILURE`, `TIMED_OUT`, `STARTUP_FAILURE` or `ACTION_REQUIRED`, or a commit
     status `FAILURE` or `ERROR`. Skipped: `SKIPPED` and `NEUTRAL`. `STALE` counts as cancelled.
@@ -209,7 +225,8 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
   - the labels, all those read (6 at most), then `+<n>`;
   - the CI: its status in words, a bar split into passed, failed, pending and the rest, and the counts
     that are not zero. Under it, the names of the failed checks, 5 at most, then `+<n> more`,
-    counted from the totals; then those of the pending ones, the same way. When the
+    counted from the totals; then those of the pending ones, the same way, each after a sign, `✗` red or `●`
+    yellow. When the
     checks are unavailable, or there is none, the status stands alone, with no bar and no count;
   - **Open on GitHub**, a button of the same size in both layouts, 24 columns wide at the left of the text.
     It is a target and a link over 3 rows, and looks 2 tall: `▄` fills half of the first row, and `▀` half of
