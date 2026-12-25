@@ -1276,7 +1276,7 @@ def _cell_widths(spans: Sequence[InlineSpan]) -> tuple[int, int]:
     text = "".join(span.text for span in spans)
     if not text.isascii() or not text.isprintable():
         text = sanitize(text, multiline=True)
-    natural = max((_text_width(line.strip()) for line in text.split("\n")), default=0)
+    natural = max((_text_width(line.strip(" ")) for line in text.split("\n")), default=0)
     if natural <= MIN_TABLE_COLUMN:
         return natural, natural
     return natural, max(

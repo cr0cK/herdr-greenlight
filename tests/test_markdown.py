@@ -783,9 +783,11 @@ def test_markdown_table_keeps_text_the_columns_could_lose() -> None:
         "LongHeaderOneHere",
         "LongHeaderTwoHere",
     ]
-    # An em space does not wrap, so it does not make a word shorter either.
-    text = "\n".join(lines("| A | B |\n|---|---|\n| red\u2003blue\u2003green | 1234567890123456 |"))
+    # An em space does not wrap: it is part of its word, at the start of a line too.
+    text = "\n".join(lines("| A | B |\n|---|---|\n| red\u2003blue\u2003green | 12345678901234567 |"))
     assert "green" in text and tokens.ELLIPSIS not in text
+    text = "\n".join(lines("| A | B |\n|---|---|\n| x<br>\u2003\u2003\u2003\u2003word | ok |"))
+    assert "word" in text and tokens.ELLIPSIS not in text
 
 
 def test_markdown_table_stays_linear_on_20k_tables() -> None:
