@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import re
 import shutil
-import string
 import tempfile
 import time
 from collections.abc import Mapping
@@ -43,8 +43,6 @@ ARGS = {
     "codex": ("app-server",),
     "agy": ("-p", "/usage", "--output-format", "json"),
 }
-
-WORD = (string.ascii_letters + string.digits + "_").encode()
 
 
 def _find(command: str, env: Mapping[str, str]) -> str | None:
@@ -138,10 +136,11 @@ def read_agent(
         return Answer("unavailable", f"{command} was not found.")
     reply = None
     pending = bytearray()
-    errors = bytearray()
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    errors = ""
 
     def receive(stderr: bool, chunk: bytes) -> bool:
-        nonlocal reply
+        nonlocal errors, reply
         if kind == "codex" and not stderr:
             pending.extend(chunk)
             if b"\n" not in chunk:
@@ -154,15 +153,14 @@ def read_agent(
                     return True
         if kind == "agy":
             if stderr:
-                *lines, tail = (bytes(errors) + chunk).split(b"\n")
+                *lines, tail = (errors + decoder.decode(chunk)).split("\n")
                 # The last word of an unfinished line can still grow into another one.
-                for line in (*lines, tail.rstrip(WORD)):
-                    if agy_auth(line.decode("utf-8", "replace")):
-                        reply = signed_out(command)
+                if any(agy_auth(line) for line in (*lines, re.sub(r"\b\w+$", "", tail))):
+                    reply = signed_out(command)
                 # Enough for a phrase split between reads. A word cut there still counts as its end, not as a whole.
                 if len(tail) > 128:
-                    tail = (b"_" if re.match(rb"[\w\x80-\xff]", tail[-129:]) else b" ") + tail[-128:]
-                errors[:] = tail
+                    tail = ("_" if re.match(r"\w", tail[-129]) else " ") + tail[-128:]
+                errors = tail
             else:
                 pending.extend(chunk)
                 if chunk.rstrip().endswith(b"}"):
@@ -191,7 +189,7 @@ def read_agent(
             )
     except (OSError, ValueError) as exc:
         return Answer("failed", f"could not start: {first_line(str(exc))}")
-    if not reply and agy_auth(errors.decode("utf-8", "replace")):
+    if not reply and not run.oversized and agy_auth(errors + decoder.decode(b"", final=True)):
         reply = signed_out(command)
     if reply:
         return reply

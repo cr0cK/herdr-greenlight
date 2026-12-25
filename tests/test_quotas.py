@@ -488,6 +488,9 @@ def test_time_given_to_each_agent(isolated_env, monkeypatch, kind, seconds):
         ([b"preunauthorized " + b"x" * 115, b"done\n"], [False, False], False),
         ([b"x" * 129, b"unauthorized\n"], [False, False], False),
         (["éunauthorized ".encode() + b"x" * 115, b"done\n"], [False, False], False),
+        (["éunauthorized ".encode() + b"x" * 114, b"done\n"], [False, False], False),
+        ([b"unauthorized\xc3", b"\xa9\n"], [False, False], False),
+        (["—authentication".encode() + b" " * 114, b"required\n"], [False, True], True),
     ],
 )
 def test_agy_sign_in_line_split_between_reads(isolated_env, monkeypatch, chunks, stops, signed_out):
@@ -502,3 +505,14 @@ def test_agy_sign_in_line_split_between_reads(isolated_env, monkeypatch, chunks,
     answer = read_agent(Agent("agy", "agy"), path, ProcessTracker(), isolated_env, None)
     assert stopped == stops
     assert answer.message == ("Not signed in. Run agy and sign in." if signed_out else "timed out")
+
+
+def test_agy_line_cut_by_the_output_limit_is_a_failure(isolated_env, monkeypatch):
+    def fake(self, argv, *, receive, **kwargs):
+        receive(True, b"not signed in")
+        return CommandResult(None, oversized=True)
+
+    monkeypatch.setattr(agents.ProcessTracker, "run", fake)
+    path = str(_write_exe(Path(isolated_env["PATH"]) / "agy", ""))
+    answer = read_agent(Agent("agy", "agy"), path, ProcessTracker(), isolated_env, None)
+    assert answer == Answer("failed", "reported an error")
