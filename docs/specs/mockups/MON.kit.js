@@ -66,8 +66,7 @@
           :host([variant="secondary"]) { box-sizing: border-box;
             justify-items: end; padding-right: calc(2 * var(--cell)); color: var(--accent); }
           :host([slot="back"]) { width: calc(14 * var(--cell)); justify-items: start; padding-left: calc(2 * var(--cell)); }
-          :host([size="adjustment"]) { width: calc(6 * var(--cell)); height: calc(2 * var(--row)); align-items: start; }
-          :host([aria-disabled="true"]) { cursor: default; }`,
+          :host([size="adjustment"]) { width: calc(6 * var(--cell)); height: calc(2 * var(--row)); align-items: start; }`,
       },
       'x-columns': {
         summary: 'List and quota/detail panes with independent clipping',
@@ -214,7 +213,7 @@
         html: '<b class="ci sign">' + status.map(key => `<span class="${key}"> ${statuses[key][2]}</span>`).join('') +
           '</b><div><i>{{passed}}</i><i>{{failed}}</i><i>{{pending}}</i>{{rest}}</div>{{counts}}<slot></slot>',
         css: `span { display: none; } ${signs} :host { ${inset} padding-block: var(--row); } div { color: var(--muted); }
-          :host([status="unavailable"]) div { display: none; }
+          :host([status="unavailable"]) div, :host([status="none"]) div { display: none; }
           i { font-style: normal; color: var(--success); } i+i { color: var(--danger); } i+i+i { color: var(--warning); }`,
       },
       'x-check': {

@@ -1,6 +1,6 @@
 ---
 code: MON
-status: draft
+status: active
 version: v0.1
 created: 2026-12-24
 tracking: "#4"
@@ -77,11 +77,22 @@ be read on any machine that runs herdr, and on a phone, where
   The detail there starts with a heading, `<repository> #<number>`.
 - A resize keeps the selection, the open detail, and the first row in view. Going from wide to
   narrow shows the detail when it had the focus (§4) and there is one, else the home page.
-- Under 20 columns or 10 rows, the screen shows only `Too small`.
+- Under 36 columns or 10 rows, the screen shows only `Too small`. From 36 to 47 columns, which a phone gets
+  with a larger text, the narrow layout gives way in this order, each step only when a line would not fit:
+  - in the header, the age goes, then one of the two blank cells before **Refresh**;
+  - on a quota's line, the word `resets`, then cells of the bar, down to 5, then the word `in`;
+  - on a pull request's second line, the labels, then the end of the repository's name;
+  - the counts of the CI, and messages, go on to a second line between two words.
 - **Colors** come from the terminal's own 16, so the screen follows the desktop's theme and the
   phone's. The background is the terminal's own everywhere, since the 16 hold no tint of it, but under a
   label, and under **Open on GitHub**, drawn in reverse. Only a label has a color of its own (§5). A
-  color never says something alone: a sign or a word says it too. With `NO_COLOR` set, there is none.
+  color never says something alone: a sign or a word says it too.
+- **Each role has its color**, held by `tokens.py`: accent cyan; success and additions green; warning, draft
+  and the pending yellow; danger and deletions red; branches and code magenta; a link blue and
+  underlined. Strong text is the default color in bold, muted text the default one dim, since a theme's
+  bright black can be unreadable. All are the normal colors, never the bright ones.
+- With `NO_COLOR` set, no color is written, a label's included, which is then drawn in reverse, as **Open on
+  GitHub** is. Bold, dim, italic, underline and reverse stay.
 - **Text from outside** (titles, labels, names, descriptions, messages of a command) has its control
   characters removed before it is drawn, so it can never drive the terminal. A line break in a
   one-line text is a space.
@@ -104,6 +115,7 @@ be read on any machine that runs herdr, and on a phone, where
   - on the phone, a tap on it opens the link on the phone, and never reaches the plugin (`PLG` §6). The
     phone's system picks the app: GitHub's when it is installed and handles its links;
   - on a desktop, a click opens the host's browser, and Ctrl+click is herdr's own.
+  - A link in a description is the same: a link and a target, with the same failure.
   - The phone also opens an address written in full in a title, instead of the pull request: accepted.
 - **Keys**:
 
@@ -169,7 +181,7 @@ be read on any machine that runs herdr, and on a phone, where
     status `FAILURE` or `ERROR`. Skipped: `SKIPPED` and `NEUTRAL`. `STALE` counts as cancelled.
   - The total counts them all, skipped ones included; so `passed` can stay under it on a green one.
   - A commit status given several times counts once, by its context: the last created.
-  - A check run several times counts once: the same name, workflow and event, a missing one being
+  - A check run several times counts once: the same name, workflow (its `id`) and event, a missing one being
     equal to a missing one. The one that has not started yet is the latest, else the one that started
     last; between two that have not started, the last listed.
   - GitHub returns 100 checks at most. Beyond, the status and the counts come from the totals GitHub
@@ -193,7 +205,7 @@ be read on any machine that runs herdr, and on a phone, where
   - the CI: its status in words, a bar split into passed, failed, pending and the rest, and the counts
     that are not zero. Under it, the names of the failed checks, 5 at most, then `+<n> more`,
     counted from the totals; then those of the pending ones, the same way. When the
-    checks are unavailable, their status stands alone, with no bar and no count;
+    checks are unavailable, or there is none, the status stands alone, with no bar and no count;
   - **Open on GitHub**, a button of the same size in both layouts, 24 columns wide at the left of the text.
     It is a target and a link over 3 rows, and looks 2 tall: `▄` fills half of the first row, and `▀` half of
     the last;
@@ -203,7 +215,8 @@ be read on any machine that runs herdr, and on a phone, where
 - **The description** is Markdown, drawn as headings, paragraphs, nested lists, task boxes, quotes,
   code, rules, bold, italic and links; a table keeps its source text. Images read `[image: <alt>]`.
   HTML comments are left out, and other tags are dropped, their text kept. An `http` or `https` link
-  is a link on the screen; any other scheme is plain text.
+  is a link on the screen; any other scheme is plain text. A rule is a dim `─` line as wide as the text, the
+  separator of the headings.
 - It is cut at 20,000 characters, then ends with `Cut here. Open on GitHub to read the rest.` An
   empty one reads `No description.`
 - A refresh redraws the detail in place, its scroll kept. When the pull request is no longer in the
@@ -283,7 +296,9 @@ be read on any machine that runs herdr, and on a phone, where
 - **Antigravity**: `agy -p /usage --output-format json`, standard input closed, 30 seconds.
   - Signed out, it opens a browser through `xdg-open` and waits. So it runs with a directory first in
     its `PATH` that holds an `xdg-open` that does nothing, which the plugin writes in its state
-    directory, or in a temporary one without it. The directory holds the same file as `open`, for macOS.
+    directory, or in a temporary one without it or when it cannot be written there. The directory holds
+    the same file as `open`, for macOS. When it can be written in neither, `agy` is not run, and that is
+    a failure: `could not start: <reason>`.
   - A line of standard error, or an error of the answer, with one of these, whole words in any case, is
     not signed in, and ends the process at once: `authentication required`, `authentication failed`,
     `unauthorized`, `unauthorised`, `unauthenticated`, `not logged in`, `not signed in`.
@@ -305,9 +320,10 @@ be read on any machine that runs herdr, and on a phone, where
 - **Due**: the pull requests, at opening and every 2 minutes; an agent's quota, at opening when its
   last try is over 5 minutes old, and every hour. **Refresh** and `r` read everything at once.
 - Reads run in the background: the screen never waits for one, and each agent's result shows as it
-  comes. A read already under way is not started twice; a refresh asked for meanwhile joins it. But a
-  read of the pull requests started with another `author` or `exclude` than the present one is dropped,
-  its answer neither shown nor kept, and a new one starts.
+  comes. A read already under way is not started twice; a refresh asked for meanwhile joins it, and
+  starts the others: **Refresh** and `r` always act. But a read of the pull requests started with
+  another `author` or `exclude` than the present one is dropped, its answer neither shown nor kept, and
+  a new one starts.
 - Ages and durations are redrawn every 30 seconds. Nothing is written to the terminal when nothing
   changed.
 - **Kept** in the state directory: the last list, and each agent's last reading, the outcome of its last
@@ -358,7 +374,7 @@ be read on any machine that runs herdr, and on a phone, where
   - For `author` or `exclude`, the list is not read, so it never shows more than was asked:
     `Pull requests are not read. Fix config.json, then open Greenlight again.`
   - Any other key takes its default.
-  - A file that is not JSON, or cannot be read, reads `config.json is not valid JSON.` or `config.json
+  - A file that is not a JSON object, or cannot be read, reads `config.json is not valid JSON.` or `config.json
     could not be read.`, and the list is not read.
 
 ### The settings page
@@ -385,14 +401,16 @@ be read on any machine that runs herdr, and on a phone, where
   Accounts come in the order of §5, repositories by name. While they are read, the ones known already
   show, with `Loading…` under them. When it fails, §10's message is there instead. With none at all, the
   section reads `No open pull request.`
-- **Each change applies and is saved at once**: there is nothing to confirm. The file is read again, that
-  one change is made in it, and it is replaced whole, at the end of its links when it is one, readable by
-  the user alone. So what another screen or an editor changed meanwhile stays, and so does a key the
-  plugin does not know.
+- **Each change applies and is saved at once**: there is nothing to confirm. The file is read again,
+  that one change is made in it, and it is replaced whole, at the end of its links when it is one,
+  readable by the user alone. So what another screen or an editor changed before stays, and so does a
+  key the plugin does not know, and all that the file then says applies, as at the opening of the page.
+  Of two saves at the very same instant, the last one wins: there is no lock.
   - Ticking a box takes out every entry of that name, in any case. Moving an account writes in `order`
-    every account shown.
-  - A new order sorts the list again, with nothing to read. An agent shown again is read at once, its last
-    try however recent.
+    every account shown, then those the file names that the page did not show yet.
+  - A new order sorts the list again, with nothing to read. An agent hidden while it is read has its
+    command ended as in §7, with nothing shown nor kept; shown again, it is read at once, its last try
+    however recent.
   - An account or a repository changed empties the list, kept one included, and the detail with it. The
     pull requests are read again, once, when the page closes, never while it is open, and read
     `Loading…` until then. When that read fails, its message is alone: what was left out never comes
@@ -401,7 +419,7 @@ be read on any machine that runs herdr, and on a phone, where
   - a key that is not valid shows its line: for `hide_agents` in place of the boxes, for `threshold` in
     place of its row, for `author` or `exclude` in place of the accounts and repositories. For `order`, it
     is above the accounts, which have no arrows;
-  - a file that is not JSON, or cannot be read, shows its line in place of both sections;
+  - a file that is not a JSON object, or cannot be read, shows its line in place of both sections;
   - over 100 left out, the change is refused: `100 are left out already. Edit config.json to change more.`
   - a file that cannot be written, that stopped being valid meanwhile, or that has no directory (§2) gives
     `config.json could not be written.` and the control goes back. These last two show under the header,
@@ -479,11 +497,13 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
   - the drawing engine: a grid of cells, only its changes written, the terminal's setup and
     restoration, input parsing (keys, mouse, a lone `Esc`), resizes, background work;
   - the design system in `bin/greenlight/ui/`: `tokens.py`, and the components of `MON.kit.js` that the
-    header, the page, the columns, the button, the section heading and the message need. Each goes into
+    header, the page, the columns, the button, the section heading and the message need, with
+    `x-wide-char`, whose `source` is the engine's function that measures a width. Each goes into
     `kit.js` with its `source`;
   - the composition check, `scripts/check_ui.py`, with its tests: outside `ui/`, no escape sequence, no
-    color or attribute, no cell written directly, no box or block character; it fails when it finds no
-    file. `make check` runs it;
+    color or attribute, no cell written directly, no box or block character, no position, width, gap or
+    breakpoint given as a number: a component or `tokens.py` owns them; it fails when it finds no file.
+    `make check` runs it;
   - the rules of the kit that have a `check`, each with its twin in the tests, named as its `enforced`,
     and the kit's `tokensSource`;
   - CI on Python 3.10 and 3.14, `greet.py` and its test removed, the version in `herdr-plugin.toml` kept
@@ -495,8 +515,8 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     own tests.
   - Tests in a pseudo-terminal: the terminal is restored after `q`, `Ctrl+C`, SIGTERM and an exception;
     both arrow forms; a lone `Esc`; a press released elsewhere does nothing; a resize across 100
-    columns; `Too small`; `NO_COLOR`; a wide character cut at the edge; an escape sequence in a text
-    drawn as plain characters; no byte written when nothing changed.
+    columns; `Too small`, and 36 columns; `NO_COLOR`; a wide character cut at the edge; an escape
+    sequence in a text drawn as plain characters; no byte written when nothing changed.
   - A test that the version read is the manifest's.
   - A test reads the targets drawn, and fails on a control of the narrow layout under 3 by 6 cells, 2 by
     6 on the settings page. Each later plan runs it on its own screens.
@@ -526,8 +546,8 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
 - **Scope**: §5, §6, §8 for the pull requests, §9's `author`, `order` and `exclude` with the
   file's errors, §10's first table, and all of §4 that P1 left: the selection, the focus, **Open on
   GitHub**, the host's browser and its failure. The components they need move from `MON.kit.js` to
-  `kit.js` with their `source`: the pull request, the label, the CI and its bar, the detail, and
-  the Markdown texts.
+  `kit.js` with their `source`: the pull request, the label, the CI and its bar, the detail,
+  the Markdown texts, a rule's line included, and the labels' two text colors.
 - **Temporary restrictions**: no **Settings** button nor `s`, until `MON-P4`; no quotas: the
   narrow home page starts with the list, and the wide right column holds the detail alone.
 - **Acceptance**:
@@ -544,7 +564,8 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
     between them; a selection that moves, then leaves the list, with the detail open and closed; `o` and a
     click with a browser, without one, and without a display.
   - Screens compared cell by cell, colors and links included, at 48x40 and 120x40, for each state of §11
-    but the settings page's, without the quotas nor **Settings**.
+    but the settings page's and `HOME-SCROLLED`, which needs the quotas, without the quotas nor **Settings**;
+    a list of 30 scrolled to its end; and `DETAIL` at 36 and 47 columns, where nothing overlaps.
   - In an isolated herdr session with the real `gh`: the same repositories and numbers as `gh search prs
     --author @me --state open --archived=false --sort updated --order desc --limit 30`, and the kept list
     on the screen within 300 ms of opening.
@@ -566,13 +587,15 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
 - **Acceptance**:
   - Tests with stub commands, for each agent: each answer of §7, windows and slots, resets across zones,
     midnight and the new year, each line of §10, the pace, the labels, 80.5 % at a threshold of 81; the
-    rules of `agents`; 5 minutes and 1 hour between tries; an unavailable agent at the next opening.
+    rules of `agents`; 5 minutes and 1 hour between tries; a state directory that cannot be written; an
+    unavailable agent at the next opening.
   - No process of a command's group is left, a grandchild included, after a timeout, `q`, and the plugin's
     tab closed under it.
   - A signed-out `agy` opens no browser, on Linux. The PR says whether macOS was tried.
   - Screens compared cell by cell, colors included, for every state of §11 but the settings page's,
     without **Settings**, and the wide layout at 100x10 with 8 agents, where everything can be scrolled to
-    by keys and by wheel, without a pull request too.
+    by keys and by wheel, without a pull request too; and `HOME` at 36 and 47 columns, where nothing
+    overlaps.
   - In an isolated herdr session with the real commands (the settings' **Live stack**): each agent signed
     in on the host shows a share, the same as its command's own.
 - **Technical notes**:
@@ -583,14 +606,14 @@ foundations this spec's first plan instead (2026-12-24): the plugin is one scree
 ### MON-P4: Settings page
 
 - **Scope**: §9's settings page, its button in the header (§3) and its key (§4), and the components it
-  needs, moved from `MON.kit.js` to `kit.js` with their `source`. `MON.kit.js` then holds only
-  `x-wide-char`, which no plan builds: it draws in a page what the engine does by itself. It moves to
-  `kit.js`, its `source` the engine's function that measures a width, and the file is deleted.
+  needs, moved from `MON.kit.js` to `kit.js` with their `source`. `MON.kit.js` is then empty, and deleted.
 - **Temporary restrictions**: none; it lifts `MON-P2`'s and `MON-P3`'s.
 - **Acceptance**:
   - Tests on the file: none yet, a directory missing, an unknown key kept, two screens that change the
-    same key in turn, a link followed, a file that cannot be written, one that stops being JSON, each key
-    not valid, a name in two cases, a 101st exclusion, `threshold` at 50, 82 and 100.
+    same key in turn, a link followed, a file that cannot be written, one that stops being JSON, one
+    that is a list, each key not valid, an agent hidden then shown while it is read, `exclude` changed
+    by an editor before another key is saved, a name in two cases, a 101st exclusion, `threshold` at 50,
+    82 and 100.
   - Tests with a stub `gh`: an account left out, then back with its repositories as they were; one named
     only by the settings; the order, for the list too; the answer that fails, and the one that comes after
     the page closed; several changes, and one read when it closes; a read under way when a repository is

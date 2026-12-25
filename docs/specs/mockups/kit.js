@@ -17,8 +17,8 @@ window.KIT = {
       rule: 'Color never says something alone. A sign or a word says it too.',
       check(el) {
         if (el.matches('x-quota')) return !el.getAttribute('percent') ||
-          (el.getAttribute('tone') === 'stale' && !el.nextElementSibling?.textContent.includes('last reading'));
-        if (el.matches('x-checks')) return el.getAttribute('status') !== 'unavailable' && !el.getAttribute('counts');
+          (el.getAttribute('tone') === 'stale' && !el.parentElement?.textContent.includes('last reading'));
+        if (el.matches('x-checks')) return !/^(unavailable|none)$/.test(el.getAttribute('status')) && !el.getAttribute('counts');
         if (el.matches('x-message, x-label, x-check, x-toggle')) return !el.textContent.trim();
         return false; // Pull request and CI signs are built into their status variants.
       },
