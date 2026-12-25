@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from greenlight.agents import discover, read_agent
@@ -52,6 +52,8 @@ class QuotaMonitor:
         self.writer = BackgroundWriter(state, writer=_save)
         self.agents: dict[Agent, str | None] | None = None
         self.readings: dict[Agent, Reading] = {}
+        self.found: tuple[str, ...] | None = None
+        self._cancel: dict[str, threading.Event] = {}
         self._pending: dict[str, Agent] = {}
         self._timers: dict[str, Agent] = {}
         self._workers = threading.Condition()
@@ -69,23 +71,32 @@ class QuotaMonitor:
         self._sequence += 1
         self._opening = f"discover:{self._sequence}"
         initial = self.agents is None
-        if not initial:
+        self.retain_config(config, ctx)
+
+        def load():
+            all_agents = discover(replace(config, hide_agents=()), self.env)
+            found = tuple(a.type for a in all_agents if not a.added)
+            agents = {a: p for a, p in all_agents.items() if a.added or a.type not in config.hide_agents}
+            saved, dirty = _load(self.state, agents, self.now()) if initial else ({}, False)
+            return agents, saved, dirty, found
+
+        ctx.submit(self._opening, load)
+
+    def retain_config(self, config: Config, ctx: LoopContext | None = None) -> None:
+        if self.agents is not None:
             # Forget removed identities before any queued result can arrive.
             allowed = {Agent(k, k) for k in BUILTINS if k not in config.hide_agents}
             self._retain(allowed.union(config.agents), ctx)
 
-        def load():
-            agents = discover(config, self.env)
-            saved, dirty = _load(self.state, agents, self.now()) if initial else ({}, False)
-            return agents, saved, dirty
-
-        ctx.submit(self._opening, load)
-
-    def _retain(self, allowed: set[Agent], ctx: LoopContext) -> None:
+    def _retain(self, allowed: set[Agent], ctx: LoopContext | None) -> None:
         for key, agent in list(self._timers.items()):
             if agent not in allowed:
-                ctx.cancel_timer(key)
+                if ctx is not None:
+                    ctx.cancel_timer(key)
                 del self._timers[key]
+        for key, agent in self._pending.items():
+            if agent not in allowed:
+                self._cancel.pop(key).set()
         self._pending = {k: a for k, a in self._pending.items() if a in allowed}
         if self.agents is not None:
             self.agents = {a: p for a, p in self.agents.items() if a in allowed}
@@ -106,6 +117,7 @@ class QuotaMonitor:
         self._sequence += 1
         key = f"quota:{self._sequence}"
         self._pending[key] = agent
+        cancel = self._cancel[key] = threading.Event()
         path = self.agents[agent]
 
         def read():
@@ -114,7 +126,7 @@ class QuotaMonitor:
                     return None
                 self._running += 1
             try:
-                return read_agent(agent, path, self.tracker, self.env, self.state)
+                return read_agent(agent, path, self.tracker, self.env, self.state, cancel=cancel)
             finally:
                 with self._workers:
                     self._running -= 1
@@ -149,7 +161,7 @@ class QuotaMonitor:
             self._opening = None
             if event.error:
                 return
-            agents, loaded, dirty = event.value
+            agents, loaded, dirty, self.found = event.value
             # The clock can move back after the file was read.
             saved = {agent: reading for agent, reading in loaded.items() if reading.tried <= now}
             previous = set(self.agents or ())
@@ -169,6 +181,7 @@ class QuotaMonitor:
                         self._schedule(agent, ctx, INTERVAL - (now - reading.tried))
             self._manual = False
         elif agent := self._pending.pop(event.key, None):
+            del self._cancel[event.key]
             answer = event.value if isinstance(event.value, Answer) else Answer("failed", "reported an error")
             self.readings[agent] = Reading.update(now, answer, self.readings.get(agent))
             self.writer.schedule(self.readings.copy())

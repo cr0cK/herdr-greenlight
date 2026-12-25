@@ -21,7 +21,7 @@ def test_pty_restore_after_q(spawn_pty):
     assert ENTER_SCREEN in out
     assert b"Greenlight" in out
     assert b"Refresh" in out
-    assert b"Settings" not in out
+    assert b"Settings" in out
     assert pty.is_raw()
 
     pty.send(b"q")

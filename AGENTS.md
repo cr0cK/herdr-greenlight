@@ -9,7 +9,7 @@
 | `bin/greenlight/` | Engine (`events.py`, `terminal.py`, `loop.py`), manifest reader, and `app.py` |
 | `bin/greenlight/ui/` | Design system: `tokens.py`, `text.py`, `grid.py`, `components.py` (presentation only) |
 | `scripts/check_ui.py` | Composition check enforcing the design system boundary outside `ui/` |
-| `docs/specs/` | Specs (`MON.md`) and mockup kit (`mockups/kit.js`, `mockups/MON.kit.js`, `mockups/MON.html`) |
+| `docs/specs/` | Specs (`MON.md`) and mockup kit (`mockups/kit.js`, `mockups/MON.html`) |
 | `tests/` | pytest suite (engine, design system, kit rules, composition check, and PTY tests) |
 
 CI and releases live in `.github/workflows/`. Keep the three required job names (`Check`,

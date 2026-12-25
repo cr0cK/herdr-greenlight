@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 from greenlight.prs import PrSnapshot, snapshot_from_dict, snapshot_to_dict
 
@@ -47,15 +47,19 @@ def _remove_stale_tmp_files(path: Path) -> None:
                     tmp_path.unlink()
 
 
-def write_private_json(path: Path, data: Any) -> bool:
+def write_private_json(path: Path, data: Any, *, config: bool = False) -> bool:
     """Atomically write JSON to `path` with mode 0o600 (readable by owner alone)."""
     tmp_path: Path | None = None
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with contextlib.suppress(OSError):
-            os.chmod(path.parent, 0o700)
-        _remove_stale_tmp_files(path)
-        encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if config:
+            # The target of a link can live in a directory shared with unrelated files.
+            encoded = (json.dumps(data, indent=2, allow_nan=False) + "\n").encode()
+        else:
+            with contextlib.suppress(OSError):
+                os.chmod(path.parent, 0o700)
+            _remove_stale_tmp_files(path)
+            encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         fd, raw_tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
         tmp_path = Path(raw_tmp)
         try:
@@ -216,7 +220,7 @@ class BackgroundWriter(Generic[T]):
                     self._cond.notify_all()
 
 
-class SnapshotWriter(BackgroundWriter[PrSnapshot]):
+class SnapshotWriter(BackgroundWriter[PrSnapshot | Literal[False]]):
     def __init__(
         self,
         state_dir: Path | None,
@@ -224,4 +228,14 @@ class SnapshotWriter(BackgroundWriter[PrSnapshot]):
         writer: Callable[[Path | None, PrSnapshot], bool] | None = None,
         close_timeout_s: float = DEFAULT_CLOSE_TIMEOUT_S,
     ) -> None:
-        super().__init__(state_dir, writer=writer or save_pr_snapshot, close_timeout_s=close_timeout_s)
+        def persist(state: Path | None, snapshot: PrSnapshot | Literal[False]) -> bool:
+            if isinstance(snapshot, PrSnapshot):
+                return (writer or save_pr_snapshot)(state, snapshot)
+            clear_pr_snapshot(state)
+            return True
+
+        super().__init__(state_dir, writer=persist, close_timeout_s=close_timeout_s)
+
+    def clear(self) -> None:
+        # Serialize deletion behind any replacement that has already started.
+        self.schedule(False)

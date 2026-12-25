@@ -18,11 +18,13 @@ if str(BIN_DIR) not in sys.path:
     sys.path.insert(0, str(BIN_DIR))
 
 from greenlight.app import MonitorApp  # noqa: E402
-from greenlight.config import Agent, Config, ConfigResult  # noqa: E402
+from greenlight.config import Agent, Config, ConfigResult, validate_config_data  # noqa: E402
 from greenlight.events import KeyEvent  # noqa: E402
+from greenlight.gh import Repositories  # noqa: E402
 from greenlight.loop import LoopContext  # noqa: E402
 from greenlight.prs import CheckSummary, PrSnapshot, PullRequest, PullRequestLabel  # noqa: E402
 from greenlight.quotas import SESSION, SLOTS, WEEK, Answer, Reading, Window  # noqa: E402
+from greenlight.settings_page import SettingsPage  # noqa: E402
 from greenlight.ui import FrameInfo, Grid, tokens  # noqa: E402
 
 # Fixed reference clock for deterministic age rendering matching MON.html.
@@ -395,6 +397,9 @@ def _render_app(app: MonitorApp, cols: int, rows: int) -> tuple[Grid, FrameInfo]
 
 
 STATE_DEFAULTS: dict[str, tuple[int, int]] = {
+    "SETTINGS": (48, 40),
+    "WIDE-SETTINGS": (120, 40),
+    "SETTINGS-ERROR": (48, 40),
     "HOME": (48, 40),
     "HOME-SCROLLED": (48, 40),
     "HOME-QUOTA-PROBLEMS": (48, 40),
@@ -419,6 +424,27 @@ STATE_DEFAULTS: dict[str, tuple[int, int]] = {
 
 def build_state_app(name: str) -> tuple[MonitorApp, int, int]:
     key = name.upper()
+    if key in ("SETTINGS", "WIDE-SETTINGS", "SETTINGS-ERROR"):
+        error = key == "SETTINGS-ERROR"
+        result = validate_config_data(
+            {
+                "hide_agents": ["agy"],
+                "order": ["avery", "acme"],
+                "exclude": [] if error else ["avery/icebox", "orbit"],
+                "threshold": 40 if error else 80,
+            }
+        )
+        app = MonitorApp(env={}, config_result=result, auto_fetch=False)
+        page = app.settings = SettingsPage("fixture", version="v0.1.0")
+        page.repositories = (
+            Repositories(error="Could not reach GitHub.")
+            if error
+            else Repositories(("avery/reed", "acme/twill", "acme/sprig", "orbit/flight"), "avery")
+        )
+        page.update(result, ("claude", "codex", "agy"))
+        if key == "WIDE-SETTINGS":
+            page.selected, page.keyboard = "account:acme", True
+        return app, *STATE_DEFAULTS[key]
     base = {
         "HOME-SCROLLED": "HOME",
         "HOME-QUOTA-PROBLEMS": "HOME",

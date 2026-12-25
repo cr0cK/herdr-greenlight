@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -312,7 +312,7 @@ def build_search_query(author: str, exclude: Sequence[str]) -> str:
     return " ".join(terms)
 
 
-def build_pr_graphql_args(author: str, exclude: Sequence[str]) -> list[str]:
+def build_pr_graphql_args(author: str, exclude: Sequence[str], query: str = PR_LIST_QUERY) -> list[str]:
     """Return `gh` CLI argv; values travel as GraphQL variables, never in the query text."""
     return [
         "gh",
@@ -321,7 +321,7 @@ def build_pr_graphql_args(author: str, exclude: Sequence[str]) -> list[str]:
         "--hostname",
         "github.com",
         "-f",
-        f"query={PR_LIST_QUERY}",
+        f"query={query}",
         "-f",
         f"q={build_search_query(author, exclude)}",
     ]
@@ -734,7 +734,7 @@ def first_graphql_error(stdout: str) -> str | None:
         return None
     try:
         payload = json.loads(stdout)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -786,6 +786,21 @@ def describe_gh_failure(
     return "gh failed: unexpected response"
 
 
+def sorted_owners(owners: Iterable[str], viewer_login: str, order: Sequence[str]) -> list[str]:
+    """Sort lower-case logins in the order shared by the list and Settings."""
+    order_rank = {name.lower(): idx for idx, name in enumerate(order)}
+    viewer_key = viewer_login.lower() if viewer_login else ""
+
+    def _group_sort_key(owner_key: str) -> tuple[int, int, str]:
+        if owner_key in order_rank:
+            return (0, order_rank[owner_key], owner_key)
+        if viewer_key and owner_key == viewer_key:
+            return (1, 0, owner_key)
+        return (2, 0, owner_key)
+
+    return sorted(owners, key=_group_sort_key)
+
+
 def group_pull_requests(
     prs: Sequence[PullRequest],
     *,
@@ -802,22 +817,12 @@ def group_pull_requests(
             display_owner[key] = pr.owner
         by_owner[key].append(pr)
 
-    order_rank = {name.lower(): idx for idx, name in enumerate(order)}
-    viewer_key = viewer_login.lower() if viewer_login else ""
-
-    def _group_sort_key(owner_key: str) -> tuple[int, int, str]:
-        if owner_key in order_rank:
-            return (0, order_rank[owner_key], owner_key)
-        if viewer_key and owner_key == viewer_key:
-            return (1, 0, owner_key)
-        return (2, 0, owner_key)
-
     def _pr_sort_key(pr: PullRequest) -> tuple[float, str, int]:
         ts = parse_iso_timestamp(pr.updated_at)
         return (-(ts if ts is not None else float("-inf")), pr.repo.lower(), -pr.number)
 
     groups: list[PrGroup] = []
-    for owner_key in sorted(by_owner, key=_group_sort_key):
+    for owner_key in sorted_owners(by_owner, viewer_login, order):
         sorted_prs = tuple(sorted(by_owner[owner_key], key=_pr_sort_key))
         groups.append(PrGroup(owner=display_owner[owner_key], prs=sorted_prs))
     return tuple(groups)

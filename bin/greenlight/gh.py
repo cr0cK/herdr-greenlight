@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from greenlight.config import is_valid_account, is_valid_exclude_entry
 from greenlight.process import ProcessTracker
 from greenlight.prs import (
     PrSnapshot,
@@ -86,3 +88,51 @@ def fetch_pull_requests(
         os_error=res.os_error,
     )
     return FetchResult(error=error)
+
+
+REPOSITORIES_QUERY = """
+query($q: String!) {
+  viewer { login }
+  search(query: $q, type: ISSUE, first: 100) {
+    nodes { ... on PullRequest { repository { nameWithOwner } } }
+  }
+}
+"""
+
+
+@dataclass(frozen=True)
+class Repositories:
+    names: tuple[str, ...] = ()
+    viewer: str = ""
+    error: str | None = None
+
+
+def fetch_repositories(tracker: ProcessTracker, author: str, env: Mapping[str, str], timeout: float) -> Repositories:
+    argv = build_pr_graphql_args(author, (), REPOSITORIES_QUERY)
+    result = tracker.run(argv, env=env, timeout=timeout, receive=lambda *_: False)
+    try:
+        data = json.loads(result.stdout)["data"]
+        viewer = data["viewer"]["login"]
+        nodes = data["search"]["nodes"]
+        if isinstance(viewer, str) and is_valid_account(viewer) and isinstance(nodes, list):
+            names = []
+            for node in nodes[:100]:
+                if not isinstance(node, dict) or not isinstance(repo := node.get("repository"), dict):
+                    continue
+                name = repo.get("nameWithOwner")
+                if isinstance(name, str) and len(name) <= 140 and "/" in name and is_valid_exclude_entry(name):
+                    names.append(name)
+            # GitHub sends null for a pull request it refuses to show.
+            if names or all(node is None for node in nodes[:100]):
+                return Repositories(tuple(names), viewer)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        pass
+    error = describe_gh_failure(
+        exit_code=result.exit_code,
+        stderr=result.stderr,
+        stdout=result.stdout,
+        timed_out=result.timed_out,
+        not_found=result.not_found,
+        os_error=result.os_error,
+    )
+    return Repositories(error=error[:512].encode("utf-8", "replace").decode())

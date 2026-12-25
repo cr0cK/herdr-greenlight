@@ -71,7 +71,11 @@ OUTPUT_LIMIT = 1024 * 1024
 
 
 def _exchange(
-    proc: subprocess.Popen[bytes], timeout: float, request: bytes | None, receive: OutputHandler
+    proc: subprocess.Popen[bytes],
+    timeout: float,
+    request: bytes | None,
+    receive: OutputHandler,
+    cancel: threading.Event | None,
 ) -> CommandResult:
     deadline = time.monotonic() + timeout
     buffers = (bytearray(), bytearray())
@@ -84,6 +88,8 @@ def _exchange(
                 proc.stdin.write(request)
                 proc.stdin.flush()
         while True:
+            if cancel and cancel.is_set():
+                return CommandResult(None, cancelled=True)
             left = deadline - time.monotonic()
             if left <= 0:
                 return CommandResult(None, timed_out=True)
@@ -126,10 +132,11 @@ class ProcessTracker:
         cwd: str | None = None,
         request: bytes | None = None,
         receive: OutputHandler | None = None,
+        cancel: threading.Event | None = None,
     ) -> CommandResult:
         """Run `argv` in a new session/process group without a shell."""
         with self._cond:
-            if self._stopped:
+            if self._stopped or (cancel and cancel.is_set()):
                 return CommandResult(exit_code=None, cancelled=True)
             self._spawning += 1
 
@@ -176,7 +183,7 @@ class ProcessTracker:
         try:
             if receive is not None:
                 try:
-                    return _exchange(proc, timeout, request, receive)
+                    return _exchange(proc, timeout, request, receive, cancel)
                 finally:
                     self._close_pipes(proc)
                     if proc.poll() is None or _group_alive(proc.pid):
