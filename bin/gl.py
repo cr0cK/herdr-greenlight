@@ -67,6 +67,8 @@ def wait_for_key():
         try:
             saved_termios = termios.tcgetattr(fd)
             tty.setraw(fd, termios.TCSANOW)
+            # The key can be flushed between select and read, which must not block then.
+            os.set_blocking(fd, False)
         except (OSError, termios.error):
             return
 
@@ -80,8 +82,12 @@ def wait_for_key():
             if wake_r in ready or stopped[0]:
                 break
             if fd in ready:
-                with contextlib.suppress(OSError):
+                try:
                     os.read(fd, 1)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    pass
                 break
     finally:
         if saved_termios is not None:

@@ -352,11 +352,11 @@ def _anchor_for_offset(heights: Sequence[int], offset: int) -> ScrollAnchor:
         if h <= 0:
             continue
         if offset < y + h:
-            return ScrollAnchor(child=idx, row=offset - y)
+            return ScrollAnchor(child=idx, row=offset - y, rows=h)
         y += h
     if heights:
         last = len(heights) - 1
-        return ScrollAnchor(child=last, row=max(0, heights[last] - 1))
+        return ScrollAnchor(child=last, row=max(0, heights[last] - 1), rows=max(1, heights[last]))
     return ScrollAnchor()
 
 
@@ -367,6 +367,7 @@ class ScrollState:
         self.offset: int = 0
         self.anchor: ScrollAnchor = ScrollAnchor()
         self._use_anchor: bool = False
+        self._moved: bool = False
 
     def step(self, delta: int, region: ViewportRegion | None) -> bool:
         if region is None:
@@ -398,11 +399,13 @@ class ScrollState:
         changed = clamped != self.offset or self._use_anchor
         self.offset = clamped
         self._use_anchor = False
+        self._moved = True
         return changed
 
     def on_resize(self) -> None:
         """Restore the first visible child and row on the next layout pass."""
-        self._use_anchor = True
+        # A scroll not drawn yet is newer than the anchor of the last frame.
+        self._use_anchor = not self._moved
 
     def sync(self, region: ViewportRegion | None) -> None:
         """Reconcile stored scroll state with what the viewport clamped."""
@@ -411,6 +414,7 @@ class ScrollState:
         self.offset = region.scroll
         self.anchor = region.anchor
         self._use_anchor = False
+        self._moved = False
 
 
 @dataclass(frozen=True)
@@ -437,7 +441,8 @@ class Viewport:
         if active_anchor is not None and heights:
             idx = max(0, min(active_anchor.child, len(heights) - 1))
             child_start = sum(heights[:idx])
-            in_child = max(0, min(active_anchor.row, max(0, heights[idx] - 1)))
+            # A text that wraps otherwise keeps its place in proportion.
+            in_child = min(active_anchor.row * heights[idx] // active_anchor.rows, max(0, heights[idx] - 1))
             requested = child_start + in_child
         elif self.scroll is not None:
             requested = self.scroll.offset

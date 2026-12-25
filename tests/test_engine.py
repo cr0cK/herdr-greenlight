@@ -606,3 +606,110 @@ def test_loop_runs_on_stop_once_before_traceback_and_key_wait(monkeypatch):
     finally:
         for fd in (in_r, in_w, out_r, out_w):
             os.close(fd)
+
+
+def test_scroll_then_resize_in_the_same_frame_keeps_the_scroll():
+    state = ScrollState()
+    children = [Message(f"row-{i:02d}") for i in range(20)]
+    region = Viewport(children=children, scroll=state).draw(Grid(48, 6), 0, 0, 6, 48)
+    state.step(1, region)
+    state.on_resize()
+    grid = Grid(100, 6)
+    Viewport(children=children, scroll=state).draw(grid, 0, 0, 6, 100)
+    assert "row-01" in grid.plain_rows()[0]
+
+
+def test_resize_keeps_the_place_inside_a_wrapped_text():
+    state = ScrollState()
+    children = [Message(" ".join(f"w{i:03d}" for i in range(400)))]
+    region = Viewport(children=children, scroll=state).draw(Grid(48, 6), 0, 0, 6, 48)
+    state.scroll_to(9, region)
+    before = Grid(48, 6)
+    Viewport(children=children, scroll=state).draw(before, 0, 0, 6, 48)
+    state.on_resize()
+    after = Grid(160, 6)
+    Viewport(children=children, scroll=state).draw(after, 0, 0, 6, 160)
+    assert before.plain_rows()[0].split()[0] in after.plain_rows()[0]
+
+
+def test_ideograph_after_the_emoji_blocks_is_not_an_emoji():
+    assert display_width("👩\u200d𠮷") == 4
+    assert display_width("𠮷\ufe0e") == 2
+
+
+@pytest.fixture
+def pty_terminal():
+    master, slave = pty.openpty()
+    term = Terminal(in_fd=slave, out_fd=slave)
+    yield master, slave, term
+    term.restore()
+    os.close(master)
+    os.close(slave)
+
+
+def test_restore_goes_on_when_the_exit_write_raises(pty_terminal, monkeypatch):
+    _, slave, term = pty_terminal
+    saved, handler = termios.tcgetattr(slave), signal.getsignal(signal.SIGTERM)
+    term.enter()
+
+    def _refuse(*_args) -> None:
+        raise ValueError("filedescriptor out of range in select()")
+
+    monkeypatch.setattr(term, "_write_bounded", _refuse)
+    term.restore()
+    assert termios.tcgetattr(slave) == saved
+    assert os.get_blocking(slave)
+    assert signal.getsignal(signal.SIGTERM) is handler
+
+
+def test_pending_wake_does_not_hide_a_key(pty_terminal):
+    master, _, term = pty_terminal
+    term.enter()
+    os.write(master, b"q")
+    term._wake_pending = True
+    deadline = time.monotonic() + 2
+    while not (ready := term.wait_readable(None))[0] and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert ready == (True, True)
+
+
+def test_stop_signal_during_a_failing_cleanup_waits_for_no_key(pty_terminal, monkeypatch):
+    _, _, term = pty_terminal
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    waited: list[bool] = []
+
+    class FailingStop:
+        def on_start(self, ctx: LoopContext) -> None:
+            signal.raise_signal(signal.SIGTERM)
+
+        def on_stop(self) -> None:
+            raise RuntimeError("boom-stop")
+
+    code = run_loop(FailingStop(), terminal=term, wait_for_key=lambda: waited.append(True))
+    assert code == 128 + signal.SIGTERM
+    assert waited == []
+
+
+def test_terminal_closed_during_a_draw_ends_without_a_crash(monkeypatch):
+    master, slave = pty.openpty()
+    stderr = io.StringIO()
+    monkeypatch.setattr("sys.stderr", stderr)
+    calls: list[str] = []
+
+    class ClosedWhileDrawing:
+        def on_start(self, ctx: LoopContext) -> None:
+            pass
+
+        def view(self, ctx: LoopContext) -> Page:
+            os.close(master)
+            return Page(header=Header(), narrow=Viewport())
+
+        def on_stop(self) -> None:
+            calls.append("on_stop")
+
+    try:
+        term = Terminal(in_fd=slave, out_fd=slave)
+        code = run_loop(ClosedWhileDrawing(), terminal=term, wait_for_key=lambda: calls.append("wait"))
+    finally:
+        os.close(slave)
+    assert (code, calls, stderr.getvalue()) == (0, ["on_stop"], "")

@@ -21,6 +21,10 @@ from greenlight.ui.grid import ENTER_SCREEN, EXIT_SCREEN
 RESTORE_WRITE_TIMEOUT_S = 0.2
 
 
+class TerminalClosed(EOFError):
+    """The tab or popup is gone: a normal end, not a crash."""
+
+
 class Terminal:
     """Own raw TTY state, alternate screen lifecycle, and signal wakeups."""
 
@@ -135,7 +139,7 @@ class Terminal:
 
         if self._screen_entered:
             self._screen_entered = False
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, ValueError):
                 self._write_bounded(EXIT_SCREEN, RESTORE_WRITE_TIMEOUT_S)
 
         if self._saved_termios is not None:
@@ -204,6 +208,10 @@ class Terminal:
                     if self._stop_signal is not None:
                         return
                 continue
+            except OSError as exc:
+                if exc.errno == errno.EIO:
+                    raise TerminalClosed from exc
+                raise
             if written == 0:
                 break
             total += written
@@ -270,15 +278,18 @@ class Terminal:
             return b""
         except OSError as exc:
             if exc.errno == errno.EIO:
-                raise EOFError from exc
+                raise TerminalClosed from exc
             raise
         if chunk == b"":
-            raise EOFError
+            raise TerminalClosed
         return chunk
 
     def wait_readable(self, timeout: float | None) -> tuple[bool, bool]:
-        if self._stop_signal is not None or self._wake_pending:
+        if self._stop_signal is not None:
             return (False, True)
+        if self._wake_pending:
+            # Look at the input all the same: steady background results must not starve a key.
+            timeout = 0.0
         if timeout is not None and timeout < 0:
             timeout = 0.0
         fds = [self._in_fd]
@@ -290,4 +301,4 @@ class Terminal:
             return (False, True)
         except OSError:
             return (False, True)
-        return (self._in_fd in ready, self._wake_r in ready)
+        return (self._in_fd in ready, self._wake_pending or self._wake_r in ready)

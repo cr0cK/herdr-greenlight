@@ -246,20 +246,20 @@ def test_pty_monitor_app_resize_keeps_anchor_and_clamps_offset(spawn_pty):
     pty.send(b"\x1b[B" * 9)
     pty.wait_for(lambda b: b"ITEM-08" in b and b"13" in b)
 
-    # Resize from 48x10 to 100x10 (narrow -> wide): ITEM-08 must stay in view, NOT reset to ITEM-01.
+    # At 160 columns child 0 takes one row, not two: only the anchor keeps ITEM-08 first, on row 5.
     pty.clear_buffer()
-    pty.resize(100, 10)
+    pty.resize(160, 10)
     wide = pty.wait_for(lambda b: "│".encode() in b and b"ITEM-08" in b)
-    assert b"ITEM-01" not in wide
+    assert b"\x1b[5;1H  \x1b[0;2mITEM-08" in wide
 
-    # Jump to End (max_scroll at 100x10), then grow height to 100x20.
+    # Jump to End (max_scroll at 160x10), then grow height to 160x20.
     pty.clear_buffer()
     pty.send(b"\x1b[F")
     pty.wait_for(lambda b: b"25" in b)
 
     pty.clear_buffer()
-    pty.resize(100, 20)
-    # At 100x20, body is 16 rows; max_scroll shows ITEM-10..ITEM-25.
+    pty.resize(160, 20)
+    # At 160x20, body is 16 rows; max_scroll shows ITEM-10..ITEM-25.
     grown = pty.wait_for(lambda b: b"ITEM-10" in b and b"ITEM-25" in b)
     assert b"ITEM-09" not in grown
 
@@ -329,7 +329,8 @@ def test_pty_resize_across_100_columns(spawn_pty):
 
     pty.clear_buffer()
     pty.resize(120, 20)
-    wide = pty.wait_for(lambda b: "│".encode() in b)
+    # Wait for the divider of all 16 body rows, so none is left to read after the next resize.
+    wide = pty.wait_for(lambda b: b.count("│".encode()) == 16)
     assert b"Nothing to show yet." in wide
 
     pty.clear_buffer()
@@ -458,3 +459,28 @@ def test_pty_sigterm_during_old_python_wait_for_key_restores_tty(spawn_pty):
     pty.send_signal(signal.SIGTERM)
     assert pty.wait_exit() == 1
     assert pty.termios_attrs() == pty.initial_termios
+
+
+def test_pty_key_flushed_before_its_read_does_not_block_the_wait(spawn_pty):
+    # select says ready, then the key is gone: the first read finds nothing.
+    script = (
+        "import importlib.util, os, select, termios; "
+        f"spec = importlib.util.spec_from_file_location('gl', {str(GL_SCRIPT)!r}); "
+        "gl = importlib.util.module_from_spec(spec); spec.loader.exec_module(gl); "
+        "real = select.select\n"
+        "def flushed(r, w, x, *t):\n"
+        "    out = real(r, w, x, *t)\n"
+        "    if out[0] == [0]:\n"
+        "        select.select = real; termios.tcflush(0, termios.TCIFLUSH); os.write(1, b'FLUSHED')\n"
+        "    return out\n"
+        "select.select = flushed\n"
+        "gl.wait_for_key()\n"
+        "print('DONE')\n"
+    )
+    pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=12)
+    pty.wait_raw()
+    pty.send(b"a")
+    pty.wait_for(lambda b: b"FLUSHED" in b)
+    pty.send_signal(signal.SIGTERM)
+    pty.wait_for(lambda b: b"DONE" in b)
+    assert pty.wait_exit() == 0

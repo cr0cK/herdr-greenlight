@@ -69,7 +69,8 @@ def _base_char_width(ch: str) -> int:
 
 def _is_emoji_like(ch: str) -> bool:
     cp = ord(ch)
-    if cp >= 0x1F000 or _is_regional_indicator(ch) or cp in (0x2194, 0x2195):
+    # The emoji blocks only: ideographs such as U+20BB7 come after them.
+    if 0x1F000 <= cp <= 0x1FAFF or cp in (0x2194, 0x2195):
         return True
     return unicodedata.category(ch) == "So" and cp >= 0x2000
 

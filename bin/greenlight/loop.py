@@ -20,7 +20,7 @@ from greenlight.events import (
     TaskResult,
     TimerEvent,
 )
-from greenlight.terminal import Terminal
+from greenlight.terminal import Terminal, TerminalClosed
 from greenlight.ui.components import FrameInfo, Page
 from greenlight.ui.grid import Grid, ViewportRegion
 
@@ -208,11 +208,7 @@ def run_loop(
                     if wake_ready:
                         term.drain_wake()
                     if input_ready:
-                        try:
-                            raw = term.read_input()
-                        except EOFError:
-                            ctx.quit(0)
-                            break
+                        raw = term.read_input()
                         if raw:
                             now = time.monotonic()
                             for parsed in parser.feed(raw, now):
@@ -232,10 +228,14 @@ def run_loop(
         finally:
             # Run application cleanup before printing a traceback or waiting for a key.
             _stop_once()
+    except TerminalClosed:
+        return 0 if term.stop_signal is None else 128 + term.stop_signal
     except Exception:
         # Terminal and app cleanup have already run before printing the error.
         traceback.print_exc(file=sys.stderr)
         sys.stderr.flush()
+        if term.stop_signal is not None:
+            return 128 + term.stop_signal
         if wait_for_key is not None:
             wait_for_key()
         return 1
