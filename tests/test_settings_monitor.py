@@ -547,27 +547,42 @@ def test_pending_filter_change_hides_the_list_and_a_failed_save_restores_it(isol
     app, ctx, path, _ = launch(isolated_env, {})
     task(app, ctx, "repositories")
     keys(app, ctx, "esc")
-    resize(app, ctx, 120, 20)
-    _render_app(app, 120, 20)
-    keys(app, ctx, "down", "enter", "down")
-    before, _ = _render_app(app, 120, 20)
+    resize(app, ctx, 120, 12)
+    _render_app(app, 120, 12)
+    keys(app, ctx, "down", "down", "down", "enter", "down")
+    before, _ = _render_app(app, 120, 12)
+    places = app._list_scroll.offset, app._detail_scroll.offset
+    assert all(places)
     keys(app, ctx, "s")
     task(app, ctx, "settings")
     task(app, ctx, "repositories")
-    tap(app, ctx, "repository:avery/reed")
-    grid, _ = _render_app(app, 120, 20)
+    app.settings.selected = "repository:avery/reed"
+    keys(app, ctx, "space")
+    grid, _ = _render_app(app, 120, 12)
     rows = grid.plain_rows()
     assert "Pull requests are read when Settings closes." in rows[4][:60] and "updated" not in rows[1]
     assert not [t for t in grid.targets if t.action == "select_pr"]
     path.write_text("[]")
     task(app, ctx, "settings")
     # The warning is in the settings' column, and the list's one does not move.
-    rows = _render_app(app, 120, 20)[0].plain_rows()
-    assert "config.json could not be written." in rows[4][60:] and "avery · 5" in rows[4][:60]
+    rows = _render_app(app, 120, 12)[0].plain_rows()
+    assert "config.json could not be written." in rows[4][60:] and rows[4][:59] == before.plain_rows()[4][:59]
     path.write_text("{}")
     keys(app, ctx, "esc")
-    assert _render_app(app, 120, 20)[0].cells == before.cells
+    assert _render_app(app, 120, 12)[0].cells == before.cells
+    assert (app._list_scroll.offset, app._detail_scroll.offset) == places
     app.on_stop()
+
+
+@pytest.mark.parametrize("url", ["", "file:///etc/passwd", "https://a.example/1\nrm x", "https://a.example/\x1b]0;x"])
+def test_only_a_whole_web_address_is_opened_or_copied(isolated_env, url):
+    app, ctx = MonitorApp(env=isolated_env, config_result=ConfigResult(), auto_fetch=False), _RecordingCtx()
+    copied = []
+    ctx.copy = copied.append
+    app._open_url(url, ctx)
+    assert not copied and not ctx.submitted and app._footer_message is None
+    app._open_url("https://a.example/1", ctx)
+    assert copied == ["https://a.example/1"]
 
 
 def test_list_beside_settings_is_loading_while_it_is_read(isolated_env):

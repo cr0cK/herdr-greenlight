@@ -10,7 +10,8 @@ import sys
 from collections.abc import Mapping
 
 NO_BROWSER_MESSAGE = "No browser opened on this host. The link was sent to your clipboard."
-_HTTP_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
+# No blank nor control character: the link may end up pasted in a shell.
+_HTTP_URL_RE = re.compile(r"https?://[^\s\x00-\x1f\x7f-\x9f]+", re.IGNORECASE)
 _LAUNCH_CHECK_TIMEOUT_S = 1.5
 
 
@@ -38,6 +39,11 @@ def find_browser(*, env: Mapping[str, str] | None = None, platform: str | None =
     return shutil.which(cmd, path=mapping.get("PATH"))
 
 
+def is_web_url(url: str) -> bool:
+    """Return True for a whole http/https address, the only kind opened or copied."""
+    return bool(_HTTP_URL_RE.fullmatch(url))
+
+
 def open_url(
     url: str,
     *,
@@ -46,7 +52,7 @@ def open_url(
     wait_timeout: float = _LAUNCH_CHECK_TIMEOUT_S,
 ) -> bool:
     """Launch `url` in the host's browser; return True on success, False when unavailable or failing."""
-    if not url or not _HTTP_URL_RE.match(url):
+    if not is_web_url(url):
         return False
     mapping = os.environ if env is None else env
     binary = find_browser(env=mapping, platform=platform)

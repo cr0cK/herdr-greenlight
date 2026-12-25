@@ -9,7 +9,7 @@ from copy import copy
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from greenlight.browser import NO_BROWSER_MESSAGE, find_browser, open_url
+from greenlight.browser import NO_BROWSER_MESSAGE, find_browser, is_web_url, open_url
 from greenlight.config import (
     PRS_BLOCKED_MESSAGE,
     Config,
@@ -528,7 +528,7 @@ class MonitorApp:
         return region
 
     def _open_url(self, url: str, ctx: LoopContext) -> None:
-        if not url:
+        if not is_web_url(url):
             return
         if find_browser(env=self._env) is None:
             self._copy_instead(url, ctx)

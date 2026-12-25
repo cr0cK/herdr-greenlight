@@ -315,9 +315,11 @@ def test_pty_open_browser_present_missing_failing_and_no_display(spawn_pty, tmp_
         "https://github.com/avery/reed/pull/401",
         "https://github.com/avery/reed/pull/401",
     ]
-    assert copied not in bytes(pty1.buf)
+    # Long enough for the loop to take both answers.
+    time.sleep(0.3)
     pty1.send(b"q")
     assert pty1.wait_exit() == 0
+    assert copied not in bytes(pty1.buf)
 
     # 2. Without browser binary (DISPLAY set, no xdg-open): `o` shows footer message.
     bin_no_browser = tmp_path / "bin-no-browser"
