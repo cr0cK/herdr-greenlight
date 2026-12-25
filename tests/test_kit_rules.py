@@ -16,6 +16,7 @@ from greenlight.ui import (
     Message,
     Page,
     Viewport,
+    ViewportRegion,
     tokens,
 )
 
@@ -24,7 +25,23 @@ SGR_SEQ_RE = re.compile(r"\x1b\[([0-9;]*)m")
 ALLOWED_THEME_SGR = frozenset({0, 1, 2, 3, 4, 7, 31, 32, 33, 34, 35, 36, 39, 49})
 
 
-def assert_narrow_targets_valid(targets: Sequence[HitTarget], *, settings_page: bool = False) -> None:
+def _is_viewport_edge_clipped(target: HitTarget, regions: Sequence[ViewportRegion]) -> bool:
+    for region in regions:
+        if region.max_scroll <= 0:
+            continue
+        if not (region.col <= target.col < region.col + region.cols):
+            continue
+        if target.row == region.row or target.row + target.rows == region.row + region.rows:
+            return True
+    return False
+
+
+def assert_narrow_targets_valid(
+    targets: Sequence[HitTarget],
+    *,
+    settings_page: bool = False,
+    regions: Sequence[ViewportRegion] = (),
+) -> None:
     """Enforce kit rule 1: narrow controls are at least 3x6 cells (2x6 on settings page).
 
     Reusable by MON-P2, MON-P3, and MON-P4 tests on every narrow screen.
@@ -34,8 +51,11 @@ def assert_narrow_targets_valid(targets: Sequence[HitTarget], *, settings_page: 
     for target in targets:
         if target.kind == "inline_link":
             continue
-        assert target.rows >= min_rows, f"Target {target.id!r} too short: {target.rows} < {min_rows}"
         assert target.cols >= min_cols, f"Target {target.id!r} too narrow: {target.cols} < {min_cols}"
+        if _is_viewport_edge_clipped(target, regions):
+            assert target.rows >= 1
+            continue
+        assert target.rows >= min_rows, f"Target {target.id!r} too short: {target.rows} < {min_rows}"
 
 
 def assert_visible_text_present(component_rows: Sequence[str], label: str) -> None:

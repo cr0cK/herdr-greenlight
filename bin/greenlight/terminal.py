@@ -38,6 +38,7 @@ class Terminal:
         self._screen_entered = False
         self._restored = False
         self._prev_signals: dict[int, Any] = {}
+        self._prev_wakeup_fd: int | None = None
         self._resized = False
         self._stop_signal: int | None = None
         self._wake_pending = False
@@ -93,6 +94,11 @@ class Terminal:
         self._entered = True
         self._restored = False
         try:
+            # A signal can land just before select() blocks, where Python runs its handler only once
+            # select() returns: the pipe is written at once, by the interpreter itself.
+            with contextlib.suppress(ValueError):
+                self._prev_wakeup_fd = signal.set_wakeup_fd(self._wake_w, warn_on_full_buffer=False)
+
             # Install handlers before touching TTY state so signals never leave raw mode behind.
             for sig, handler in (
                 (signal.SIGWINCH, self._on_sigwinch),
@@ -127,11 +133,12 @@ class Terminal:
             self.restore()
             raise
 
-    def restore(self) -> None:
+    def restore(self, *, signals: bool = True) -> None:
         """Restore terminal screen, raw mode, blocking flags, signals, and wake pipe.
 
         Every cleanup step is independent so a dead PTY master or stalled reader
-        never skips subsequent steps.
+        never skips subsequent steps. With `signals=False` the handlers stay until
+        `restore_signals()`, so closing the tab cannot cut the caller's own cleanup short.
         """
         if self._restored:
             return
@@ -161,10 +168,14 @@ class Terminal:
             with contextlib.suppress(OSError):
                 os.set_blocking(self._in_fd, in_blocking)
 
-        for sig, prev in list(self._prev_signals.items()):
+        if signals:
+            self.restore_signals()
+
+        if self._prev_wakeup_fd is not None:
+            wakeup_fd = self._prev_wakeup_fd
+            self._prev_wakeup_fd = None
             with contextlib.suppress(OSError, ValueError):
-                signal.signal(sig, prev)
-        self._prev_signals.clear()
+                signal.set_wakeup_fd(wakeup_fd)
 
         for fd_attr in ("_wake_r", "_wake_w"):
             fd = getattr(self, fd_attr, -1)
@@ -172,6 +183,12 @@ class Terminal:
                 setattr(self, fd_attr, -1)
                 with contextlib.suppress(OSError):
                     os.close(fd)
+
+    def restore_signals(self) -> None:
+        for sig, prev in list(self._prev_signals.items()):
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(sig, prev)
+        self._prev_signals.clear()
 
     def __enter__(self) -> Terminal:
         self.enter()

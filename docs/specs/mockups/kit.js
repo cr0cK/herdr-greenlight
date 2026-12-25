@@ -1,5 +1,26 @@
 // The viewer checks the state tree before custom elements render their shadow roots.
 (() => {
+  const statuses = {
+    failed: ['✗', 'danger', 'Checks failed'],
+    pending: ['●', 'warning', 'Checks in progress'],
+    cancelled: ['⊘', 'muted', 'Checks cancelled'],
+    passed: ['✓', 'success', 'Checks green'],
+    skipped: ['–', 'muted', 'Checks skipped'],
+    unavailable: ['?', 'muted', 'Checks unavailable'],
+    none: ['·', 'muted', 'No checks'],
+  };
+  const status = Object.keys(statuses);
+  const signs = Object.entries(statuses).map(([key, [sign, role]]) => `
+    :host([status="${key}"]) .ci { color: var(--${role}); }
+    :host([status="${key}"]) .sign::before { content: "${sign}"; }
+    :host([status="${key}"]) .${key} { display: inline; }`).join('');
+  // Sample GitHub data, identical in both themes. The terminal reads these from each PR.
+  const labels = { fix: '#ffd0c9', ui: '#50389b', tests: '#b8e4ff', docs: '#21594b', build: '#ffe099' };
+  const badges = Object.entries(labels).map(([key, hex]) => {
+    const [r, g, b] = hex.slice(1).match(/../g).map(v => parseInt(v, 16));
+    const ink = (299*r + 587*g + 114*b) > 150000 ? 'label-dark' : 'label-light';
+    return `:host([swatch="${key}"]) { background: var(--label-${key}); color: var(--${ink}); }`;
+  }).join('');
   const inset = 'padding-inline: calc(2 * var(--cell));';
   const line = 'height: var(--row); white-space: pre; overflow: hidden;';
   window.KIT = {
@@ -43,6 +64,8 @@
     ],
     tokens: {
       cell: '9px', row: '20px', 'font-size': '15px', 'font-family': '"Source Code Pro", monospace',
+      ...Object.fromEntries(Object.entries(labels).map(([key, value]) => ['label-' + key, value])),
+      'label-dark': '#10151d', 'label-light': '#ffffff',
     },
     themes: {
       dark: {
@@ -64,7 +87,7 @@
       'x-page': {
         summary: 'Forty terminal rows with a fixed header',
         source: 'bin/greenlight/ui/components.py#Page',
-        note: 'Adapts to any terminal size; shows Too small under 36x10, switches to wide at 100 columns, and wraps Page.footer like Message while reserving all rows it needs at the bottom.',
+        note: 'Adapts to any terminal size; shows Too small under 36x10, switches to wide at 100 columns, supports Page.banner below the header, and wraps Page.footer like Message while reserving all rows it needs at the bottom.',
         attrs: { layout: ['narrow', 'wide'] },
         css: `:host { width: calc(48 * var(--cell)); height: calc(40 * var(--row));
           overflow: hidden; background: var(--bg); }
@@ -105,7 +128,7 @@
       'x-columns': {
         summary: 'List and quota/detail panes with independent clipping',
         source: 'bin/greenlight/ui/components.py#Columns',
-        note: 'Splits any width >= 100 into two equal half-width viewports with the divider drawn on the last cell of the list trailing padding; the mockup footer attribute maps to Page.footer, which wraps and reserves its measured rows at the bottom.',
+        note: 'Splits any width >= 100 into two equal half-width viewports with the divider drawn on the last cell of the list trailing padding and bottom-layer pane targets for focus; the mockup footer attribute maps to Page.footer.',
         attrs: { focus: ['list', 'detail'], footer: ['absent', 'present'] },
         html: '<div><slot name="list"></slot></div><aside><slot></slot></aside>',
         css: `:host { display: grid; grid-template-columns: repeat(2, calc(60 * var(--cell)));
@@ -122,7 +145,7 @@
         summary: 'Scrollable page below the header',
         source: 'bin/greenlight/ui/components.py#Viewport',
         attrs: { offset: ['0', '9', '10'] },
-        note: 'Offset counts rows scrolled out of view; ScrollState keeps the first visible child and row (ScrollAnchor) in view when the layout changes.',
+        note: 'Offset counts rows scrolled out of view; ScrollState keeps the first visible child (by identity key or index) and row in view across refreshes and resizes.',
         html: '<div><slot></slot></div>',
         css: `:host { overflow: hidden; }
           :host([offset="9"]) div { margin-top: calc(-9 * var(--row)); }
@@ -153,6 +176,88 @@
         note: 'Measured per grapheme cluster matching herdr (lone regional indicator = 2, default-wide emoji + U+FE0E = 1, soft hyphen = 1, emoji-only ZWJ joining); Grid repositions the cursor after non-plain-ASCII cells.',
         sample: '雪',
         css: ':host { display: inline-block; width: calc(2 * var(--cell)); vertical-align: top; }',
+      },
+      'x-label': {
+        summary: 'GitHub label with brightness-based text',
+        source: 'bin/greenlight/ui/components.py#Label',
+        note: 'Takes the 6-hex GitHub color (swatch_hex) and picks dark or light ink by ITU-R BT.601 brightness > 150, falling back to a dim reverse neutral badge when missing or malformed; drawn in reverse under NO_COLOR.',
+        attrs: { swatch: ['neutral', ...Object.keys(labels)] },
+        sample: 'fix',
+        css: `:host { display: inline-block; padding-inline: var(--cell);
+          background: var(--muted); color: var(--bg); } ${badges}`,
+      },
+      'x-pull-request': {
+        summary: 'Three-row list target with check summary and labels',
+        source: 'bin/greenlight/ui/components.py#PullRequestItem',
+        note: 'Draws the status sign, number and truncated title inline on row 0; row 1 fits labels and +N, dropping labels then truncating the repository name at 36-47 columns. Selection bar appears on both text rows.',
+        attrs: { status, selection: ['off', 'active', 'inactive'], draft: ['no', 'yes'] },
+        props: ['number', 'repo', 'count', 'age'],
+        html: '<div><b class="gutter"></b><b class="ci sign"></b><strong>#{{number}}</strong> <slot name="title"></slot></div>' +
+          '<div><b class="gutter"></b>  {{repo}}<span></span>  <b class="ci summary"><em>CI {{count}}</em></b>  {{age}}  <slot></slot></div>',
+        css: `${signs}
+          :host { padding-right: calc(2 * var(--cell)); display: block; height: calc(3 * var(--row)); cursor: pointer; }
+          div { ${line} } .gutter, .sign { display: inline-block; width: calc(2 * var(--cell)); }
+          strong { color: var(--strong); } div + div { color: var(--muted); }
+          :host([draft="yes"]) span::after { content: "  Draft"; color: var(--draft); }
+          :host([selection="inactive"]) .gutter::before { content: "│"; color: var(--muted); }
+          :host([selection="active"]) .gutter::before { content: "▌"; color: var(--accent); }
+          :host([status="none"]) .summary em { display: none; }
+          em { font-style: normal; }
+          :host([status="none"]) .summary::after { content: "No checks"; color: var(--muted); font-weight: bold; }`,
+      },
+      'x-title': {
+        summary: 'Pull request title, shortened in the list and complete in detail',
+        source: 'bin/greenlight/ui/components.py#Title',
+        note: 'Used as a standalone wrapped bold component in the detail view; PullRequestItem truncates the list title inline.',
+        css: ':host { display: inline-block; vertical-align: top; } :host(:not([slot])) { display: block; ' + inset + 'font-weight: bold; color: var(--strong); }',
+      },
+      'x-metadata': {
+        summary: 'State, author, branches, diff and labels',
+        source: 'bin/greenlight/ui/components.py#Metadata',
+        note: 'Wraps whole pieces (state/author/age, branches and +added −removed, labels and +N) cleanly down to 36 columns, cutting only a piece wider than the line.',
+        attrs: { state: ['Open', 'Draft'] },
+        props: ['author', 'age', 'head', 'base', 'added', 'removed'],
+        html: '<b>{{state}}</b> · {{author}} · {{age}}<div>{{head}} → {{base}}  <b>+{{added}}</b> <span>−{{removed}}</span></div><slot></slot>',
+        css: `:host { ${inset} color: var(--muted); } div { color: var(--branch); }
+          b { color: var(--success); } :host([state="Draft"]) > b { color: var(--draft); }
+          div b { color: var(--added); } span { color: var(--removed); }`,
+      },
+      'x-checks': {
+        summary: 'CI result and check counts',
+        source: 'bin/greenlight/ui/components.py#Checks',
+        note: 'Computes proportional ▅/▁ bar segments from integer counts, wraps counts whole pieces at a time, and lists up to 5 failed and 5 pending CheckItems with +N more from totals.',
+        attrs: { status },
+        props: ['passed', 'failed', 'pending', 'rest', 'counts'],
+        html: '<b class="ci sign">' + status.map(key => `<span class="${key}"> ${statuses[key][2]}</span>`).join('') +
+          '</b><div><i>{{passed}}</i><i>{{failed}}</i><i>{{pending}}</i>{{rest}}</div>{{counts}}<slot></slot>',
+        css: `span { display: none; } ${signs} :host { ${inset} padding-block: var(--row); } div { color: var(--muted); }
+          :host([status="unavailable"]) div, :host([status="none"]) div { display: none; }
+          i { font-style: normal; color: var(--success); } i+i { color: var(--danger); } i+i+i { color: var(--warning); }`,
+      },
+      'x-check': {
+        summary: 'Failed or pending check name',
+        source: 'bin/greenlight/ui/components.py#CheckItem',
+        note: 'Wraps long check names with hanging indent aligned after the status sign.',
+        attrs: { status: ['failed', 'pending'] },
+        html: '<b class="ci sign"></b> <slot></slot>',
+        css: signs,
+      },
+      'x-description': {
+        summary: 'Rendered Markdown body',
+        source: 'bin/greenlight/ui/components.py#Description',
+        note: 'Renders parsed MarkdownBlock sequences with OSC 8 links and inline_link HitTargets for http/https links.',
+        css: ':host { ' + inset + 'padding-block: var(--row); white-space: pre-wrap; }',
+      },
+      'x-text': {
+        summary: 'Markdown emphasis, code, quote, link or rule',
+        source: 'bin/greenlight/ui/components.py#TextSpan',
+        note: 'Supports all seven variants plus plain; http/https link spans carry OSC 8 URLs.',
+        attrs: { variant: ['heading', 'bold', 'italic', 'quote', 'code', 'link', 'rule'] },
+        sample: 'Summary',
+        css: `:host { display: inline-block; vertical-align: top; } :host([variant="heading"]), :host([variant="bold"]) { font-weight: bold; }
+          :host([variant="italic"]) { font-style: italic; }
+          :host([variant="heading"]) { color: var(--accent); } :host([variant="quote"]), :host([variant="rule"]) { color: var(--muted); }
+          :host([variant="code"]) { color: var(--code); } :host([variant="link"]) { text-decoration: underline; color: var(--link); }`,
       },
     },
   };

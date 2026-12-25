@@ -1,34 +1,9 @@
-// MON additions not built yet (MON-P2 pull requests, MON-P3 quotas, MON-P4 settings).
+// MON additions not built yet (MON-P3 quotas, MON-P4 settings).
 (() => {
-  const statuses = {
-    failed: ['✗', 'danger', 'Checks failed'],
-    pending: ['●', 'warning', 'Checks in progress'],
-    cancelled: ['⊘', 'muted', 'Checks cancelled'],
-    passed: ['✓', 'success', 'Checks green'],
-    skipped: ['–', 'muted', 'Checks skipped'],
-    unavailable: ['?', 'muted', 'Checks unavailable'],
-    none: ['·', 'muted', 'No checks'],
-  };
-  const status = Object.keys(statuses);
-  const signs = Object.entries(statuses).map(([key, [sign, role]]) => `
-    :host([status="${key}"]) .ci { color: var(--${role}); }
-    :host([status="${key}"]) .sign::before { content: "${sign}"; }
-    :host([status="${key}"]) .${key} { display: inline; }`).join('');
-  // Sample GitHub data, identical in both themes. The terminal reads these from each PR.
-  const labels = { fix: '#ffd0c9', ui: '#50389b', tests: '#b8e4ff', docs: '#21594b', build: '#ffe099' };
-  const badges = Object.entries(labels).map(([key, hex]) => {
-    const [r, g, b] = hex.slice(1).match(/../g).map(v => parseInt(v, 16));
-    const ink = (299*r + 587*g + 114*b) > 150000 ? 'label-dark' : 'label-light';
-    return `:host([swatch="${key}"]) { background: var(--label-${key}); color: var(--${ink}); }`;
-  }).join('');
   const inset = 'padding-inline: calc(2 * var(--cell));';
   const line = 'height: var(--row); white-space: pre; overflow: hidden;';
   (window.KIT_ADD = window.KIT_ADD || []).push({
     spec: 'MON',
-    tokens: {
-      ...Object.fromEntries(Object.entries(labels).map(([key, value]) => ['label-' + key, value])),
-      'label-dark': '#10151d', 'label-light': '#ffffff',
-    },
     components: {
       'x-button': {
         attrs: { size: ['adjustment'] },
@@ -94,72 +69,6 @@
           :host([tone="warning"]) { color: var(--warning); }
           :host([tone="full"]) { color: var(--danger); }
           :host([tone="stale"]) { color: var(--muted); }`,
-      },
-      'x-label': {
-        summary: 'GitHub label with brightness-based text',
-        attrs: { swatch: ['neutral', ...Object.keys(labels)] },
-        sample: 'fix',
-        css: `:host { display: inline-block; padding-inline: var(--cell);
-          background: var(--muted); color: var(--bg); } ${badges}`,
-      },
-      'x-pull-request': {
-        summary: 'Three-row list target with check summary and labels',
-        attrs: { status, selection: ['off', 'active', 'inactive'], draft: ['no', 'yes'] },
-        props: ['number', 'repo', 'count', 'age'],
-        html: '<div><b class="gutter"></b><b class="ci sign"></b><strong>#{{number}}</strong> <slot name="title"></slot></div>' +
-          '<div><b class="gutter"></b>  {{repo}}<span></span>  <b class="ci summary"><em>CI {{count}}</em></b>  {{age}}  <slot></slot></div>',
-        css: `${signs}
-          :host { padding-right: calc(2 * var(--cell)); display: block; height: calc(3 * var(--row)); cursor: pointer; }
-          div { ${line} } .gutter, .sign { display: inline-block; width: calc(2 * var(--cell)); }
-          strong { color: var(--strong); } div + div { color: var(--muted); }
-          :host([draft="yes"]) span::after { content: "  Draft"; color: var(--draft); }
-          :host([selection="inactive"]) .gutter::before { content: "│"; color: var(--muted); }
-          :host([selection="active"]) .gutter::before { content: "▌"; color: var(--accent); }
-          :host([status="none"]) .summary em { display: none; }
-          em { font-style: normal; }
-          :host([status="none"]) .summary::after { content: "No checks"; color: var(--muted); font-weight: bold; }`,
-      },
-      'x-title': {
-        summary: 'Pull request title, shortened in the list and complete in detail',
-        css: ':host { display: inline-block; vertical-align: top; } :host(:not([slot])) { display: block; ' + inset + 'font-weight: bold; color: var(--strong); }',
-      },
-      'x-metadata': {
-        summary: 'State, author, branches, diff and labels',
-        attrs: { state: ['Open', 'Draft'] },
-        props: ['author', 'age', 'head', 'base', 'added', 'removed'],
-        html: '<b>{{state}}</b> · {{author}} · {{age}}<div>{{head}} → {{base}}  <b>+{{added}}</b> <span>−{{removed}}</span></div><slot></slot>',
-        css: `:host { ${inset} color: var(--muted); } div { color: var(--branch); }
-          b { color: var(--success); } :host([state="Draft"]) > b { color: var(--draft); }
-          div b { color: var(--added); } span { color: var(--removed); }`,
-      },
-      'x-checks': {
-        summary: 'CI result and check counts',
-        attrs: { status },
-        props: ['passed', 'failed', 'pending', 'rest', 'counts'],
-        html: '<b class="ci sign">' + status.map(key => `<span class="${key}"> ${statuses[key][2]}</span>`).join('') +
-          '</b><div><i>{{passed}}</i><i>{{failed}}</i><i>{{pending}}</i>{{rest}}</div>{{counts}}<slot></slot>',
-        css: `span { display: none; } ${signs} :host { ${inset} padding-block: var(--row); } div { color: var(--muted); }
-          :host([status="unavailable"]) div, :host([status="none"]) div { display: none; }
-          i { font-style: normal; color: var(--success); } i+i { color: var(--danger); } i+i+i { color: var(--warning); }`,
-      },
-      'x-check': {
-        summary: 'Failed or pending check name',
-        attrs: { status: ['failed', 'pending'] },
-        html: '<b class="ci sign"></b> <slot></slot>',
-        css: signs,
-      },
-      'x-description': {
-        summary: 'Rendered Markdown body',
-        css: ':host { ' + inset + 'padding-block: var(--row); white-space: pre-wrap; }',
-      },
-      'x-text': {
-        summary: 'Markdown emphasis, code, quote, link or rule',
-        attrs: { variant: ['heading', 'bold', 'italic', 'quote', 'code', 'link', 'rule'] },
-        sample: 'Summary',
-        css: `:host { display: inline-block; vertical-align: top; } :host([variant="heading"]), :host([variant="bold"]) { font-weight: bold; }
-          :host([variant="italic"]) { font-style: italic; }
-          :host([variant="heading"]) { color: var(--accent); } :host([variant="quote"]), :host([variant="rule"]) { color: var(--muted); }
-          :host([variant="code"]) { color: var(--code); } :host([variant="link"]) { text-decoration: underline; color: var(--link); }`,
       },
     },
   });

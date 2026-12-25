@@ -17,7 +17,7 @@ SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
 
 def test_pty_restore_after_q(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    out = pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    out = pty.wait_for(lambda b: b"gh was not found." in b)
     assert ENTER_SCREEN in out
     assert b"Greenlight" in out
     assert b"Refresh" in out
@@ -32,7 +32,7 @@ def test_pty_restore_after_q(spawn_pty):
 
 def test_pty_restore_after_ctrl_c(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
     assert pty.is_raw()
 
     pty.send(b"\x03")
@@ -43,7 +43,7 @@ def test_pty_restore_after_ctrl_c(spawn_pty):
 
 def test_pty_restore_after_sigterm(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
     assert pty.is_raw()
 
     pty.send_signal(signal.SIGTERM)
@@ -54,7 +54,7 @@ def test_pty_restore_after_sigterm(spawn_pty):
 
 def test_pty_restore_after_sighup(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
     assert pty.is_raw()
 
     pty.send_signal(signal.SIGHUP)
@@ -65,7 +65,7 @@ def test_pty_restore_after_sighup(spawn_pty):
 
 def test_pty_restore_after_master_close(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
     assert pty.is_raw()
 
     pty.close_master()
@@ -187,15 +187,52 @@ def test_pty_sigterm_during_exception_wait_for_key_restores_tty_and_ran_on_stop(
     assert stop_log.read_text(encoding="utf-8") == "stopped\n"
 
 
+_PLAIN_SCROLL_APP_SNIPPET = """
+from greenlight.events import KeyEvent, MouseEvent
+from greenlight.loop import run_loop
+from greenlight.ui import Button, Columns, Header, Message, Page, ScrollState, Viewport
+
+class PlainScrollApp:
+    def __init__(self, items):
+        self.items = items
+        self.scroll = ScrollState()
+    def on_start(self, ctx): pass
+    def on_stop(self): pass
+    def on_event(self, ev, ctx):
+        if isinstance(ev, KeyEvent):
+            if ev.key in ('q', 'ctrl+c', 'esc'):
+                ctx.quit(0)
+                return
+            region = ctx.frame.region('list' if ctx.frame.layout == 'wide' else 'main')
+            if ev.key == 'up': self.scroll.step(-1, region)
+            elif ev.key == 'down': self.scroll.step(1, region)
+            elif ev.key == 'page_up': self.scroll.page(-1, region)
+            elif ev.key == 'page_down': self.scroll.page(1, region)
+            elif ev.key == 'home': self.scroll.to_start()
+            elif ev.key == 'end': self.scroll.to_end(region)
+        elif isinstance(ev, MouseEvent) and ev.kind in ('wheel_up', 'wheel_down'):
+            region = ctx.region_at(ev.row, ev.col)
+            if region is not None:
+                self.scroll.step(-1 if ev.kind == 'wheel_up' else 1, region)
+    def view(self, ctx):
+        return Page(
+            header=Header(actions=[Button('Refresh', action='refresh', variant='secondary')]),
+            narrow=Viewport(children=self.items, scroll=self.scroll, region_id='main'),
+            wide=Columns(
+                left=Viewport(children=self.items, scroll=self.scroll, region_id='list'),
+                right=Viewport(children=[], region_id='detail'),
+                focus='list',
+            ),
+        )
+"""
+
+
 def test_pty_both_arrow_forms_and_wheel_scroll(spawn_pty):
-    # Drive the real MonitorApp with long content so scrolling regressions cannot hide.
     script = (
         f"import sys\nsys.path.insert(0, {str(BIN_DIR)!r})\n"
-        "from greenlight.app import MonitorApp\n"
-        "from greenlight.loop import run_loop\n"
-        "from greenlight.ui import Message\n"
-        "items = [Message(f'{chr(65 + i % 26) * 4}{i:02d}') for i in range(30)]\n"
-        "sys.exit(run_loop(MonitorApp(items=items)))\n"
+        + _PLAIN_SCROLL_APP_SNIPPET
+        + "items = [Message(f'{chr(65 + i % 26) * 4}{i:02d}') for i in range(30)]\n"
+        + "sys.exit(run_loop(PlainScrollApp(items)))\n"
     )
     pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=12)
     pty.wait_for(lambda b: b"AAAA00" in b and b"HHHH07" in b)
@@ -225,17 +262,15 @@ def test_pty_both_arrow_forms_and_wheel_scroll(spawn_pty):
     assert pty.termios_attrs() == pty.initial_termios
 
 
-def test_pty_monitor_app_resize_keeps_anchor_and_clamps_offset(spawn_pty):
+def test_pty_resize_keeps_anchor_and_clamps_offset(spawn_pty):
     script = (
         f"import sys\nsys.path.insert(0, {str(BIN_DIR)!r})\n"
-        "from greenlight.app import MonitorApp\n"
-        "from greenlight.loop import run_loop\n"
-        "from greenlight.ui import Message\n"
-        "items = [\n"
-        "    Message('alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi'),\n"
-        "    *[Message(f'ITEM-{i:02d}') for i in range(1, 26)],\n"
-        "]\n"
-        "sys.exit(run_loop(MonitorApp(items=items)))\n"
+        + _PLAIN_SCROLL_APP_SNIPPET
+        + "items = [\n"
+        + "    Message('alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi'),\n"
+        + "    *[Message(f'ITEM-{i:02d}') for i in range(1, 26)],\n"
+        + "]\n"
+        + "sys.exit(run_loop(PlainScrollApp(items)))\n"
     )
     pty = spawn_pty([sys.executable, "-c", script], cols=48, rows=10)
     # At 48x10, body is 6 rows; child 0 wraps to 2 rows, so ITEM-01..ITEM-04 show initially.
@@ -275,7 +310,7 @@ def test_pty_monitor_app_resize_keeps_anchor_and_clamps_offset(spawn_pty):
 
 def test_pty_lone_esc_closes_plugin(spawn_pty):
     pty = spawn_pty(cols=48, rows=40)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b)
 
     pty.send(b"\x1b")
     assert pty.wait_exit() == 0
@@ -324,18 +359,18 @@ def test_pty_press_released_elsewhere_does_nothing(spawn_pty):
 
 def test_pty_resize_across_100_columns(spawn_pty):
     pty = spawn_pty(cols=48, rows=20)
-    narrow = pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    narrow = pty.wait_for(lambda b: b"gh was not found." in b and b"Install GitHub CLI" in b)
     assert "│".encode() not in narrow
 
     pty.clear_buffer()
     pty.resize(120, 20)
     # Wait for the divider of all 16 body rows, so none is left to read after the next resize.
     wide = pty.wait_for(lambda b: b.count("│".encode()) == 16)
-    assert b"Nothing to show yet." in wide
+    assert b"gh was not found." in wide
 
     pty.clear_buffer()
     pty.resize(48, 20)
-    back = pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    back = pty.wait_for(lambda b: b"gh was not found." in b)
     assert "│".encode() not in back
 
     pty.send(b"q")
@@ -355,7 +390,7 @@ def test_pty_too_small_and_36_columns(spawn_pty):
 
     pty.clear_buffer()
     pty.resize(36, 10)
-    min_ok = pty.wait_for(lambda b: b"Greenlight" in b and b"Refresh" in b and b"Nothing to show yet." in b)
+    min_ok = pty.wait_for(lambda b: b"Greenlight" in b and b"Refresh" in b and b"gh was not found." in b)
     assert b"Too small" not in min_ok
 
     pty.send(b"q")
@@ -365,7 +400,7 @@ def test_pty_too_small_and_36_columns(spawn_pty):
 
 def test_pty_no_color(spawn_pty):
     pty = spawn_pty(cols=48, rows=20, extra_env={"NO_COLOR": "1"})
-    out = pty.wait_for(lambda b: b"Nothing to show yet." in b).decode("utf-8", errors="replace")
+    out = pty.wait_for(lambda b: b"gh was not found." in b).decode("utf-8", errors="replace")
     sgr_codes: set[int] = set()
     for match in SGR_RE.finditer(out):
         for part in match.group(1).split(";"):
@@ -417,11 +452,11 @@ def test_pty_wide_char_cut_at_edge_and_escape_in_text_as_plain(spawn_pty):
 
 def test_pty_no_byte_written_when_nothing_changed(spawn_pty):
     pty = spawn_pty(cols=48, rows=20)
-    pty.wait_for(lambda b: b"Nothing to show yet." in b)
+    pty.wait_for(lambda b: b"gh was not found." in b and b"Install GitHub CLI" in b)
     pty.clear_buffer()
 
-    # Pressing 'r' is a no-op in P1, so the cell diff is empty and zero bytes are written.
-    pty.send(b"r")
+    # Left arrow on the home list changes nothing, so the cell diff is empty and zero bytes are written.
+    pty.send(b"\x1b[D")
     assert pty.collect_for(0.15) == b""
 
     pty.send(b"q")

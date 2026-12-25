@@ -1,7 +1,8 @@
-"""Design tokens: roles, 16-color styles, breakpoints, dimensions, gaps, and glyphs."""
+"""Design tokens: roles, 16-color styles, label contrast, breakpoints, dimensions, gaps, and glyphs."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 # Layout breakpoints and minimum viewport bounds (cells).
@@ -31,13 +32,37 @@ DIVIDER_WIDTH = 1
 GAP_NONE = 0
 GAP_ROW = 1
 
+# Pull request list and detail dimensions (whole cells).
+PR_ROW_HEIGHT = 3
+GUTTER_WIDTH = 2
+SIGN_WIDTH = 2
+LABEL_PAD_X = 1
+LABEL_GAP = 1
+FIELD_GAP = 2
+DETAIL_BLOCK_GAP = 1
+QUOTE_PREFIX_WIDTH = 2
+LIST_INDENT_STEP = 2
+MAX_LIST_DEPTH = 4
+LABEL_BRIGHTNESS_THRESHOLD = 150000
+
 # Presentation glyphs owned by the design system.
 RULE_CHAR = "─"
 DIVIDER_CHAR = "│"
 DIVIDER_ACTIVE_CHAR = "┃"
+SELECTION_ACTIVE_CHAR = "▌"
+SELECTION_INACTIVE_CHAR = "│"
 HALF_BOTTOM_CHAR = "▄"
 HALF_TOP_CHAR = "▀"
+BAR_FILLED_CHAR = "▅"
+BAR_EMPTY_CHAR = "▁"
 ELLIPSIS = "…"
+MIDDLE_DOT = " · "
+ARROW_RIGHT = " → "
+MINUS_SIGN = "\u2212"
+BULLET_CHAR = "•"
+TASK_CHECKED_MARKER = "[x]"
+TASK_UNCHECKED_MARKER = "[ ]"
+ORDERED_LIST_PUNCT = "."
 
 # Normal 16-color ANSI foreground codes (never bright 90-97).
 ANSI_RED = 31
@@ -46,6 +71,21 @@ ANSI_YELLOW = 33
 ANSI_BLUE = 34
 ANSI_MAGENTA = 35
 ANSI_CYAN = 36
+
+# Label ink tokens (MON §5, ITU-R BT.601 brightness > 150 -> dark ink).
+LABEL_DARK_RGB: tuple[int, int, int] = (0x10, 0x15, 0x1D)
+LABEL_LIGHT_RGB: tuple[int, int, int] = (0xFF, 0xFF, 0xFF)
+
+# Sample GitHub label colors matching docs/specs/mockups/kit.js.
+LABEL_SAMPLE_COLORS: dict[str, str] = {
+    "fix": "ffd0c9",
+    "ui": "50389b",
+    "tests": "b8e4ff",
+    "docs": "21594b",
+    "build": "ffe099",
+}
+
+_HEX6_RE = re.compile(r"[0-9a-fA-F]{6}")
 
 
 @dataclass(frozen=True)
@@ -68,23 +108,54 @@ DEFAULT_STYLE = Style()
 ROLE_STYLES: dict[str, Style] = {
     "fg": DEFAULT_STYLE,
     "strong": Style(bold=True),
+    "italic": Style(italic=True),
     "muted": Style(dim=True),
+    "muted_strong": Style(dim=True, bold=True),
     "accent": Style(fg=ANSI_CYAN),
     "accent_strong": Style(fg=ANSI_CYAN, bold=True),
     "primary_button": Style(fg=ANSI_CYAN, bold=True, reverse=True),
     "success": Style(fg=ANSI_GREEN),
+    "success_strong": Style(fg=ANSI_GREEN, bold=True),
     "added": Style(fg=ANSI_GREEN),
+    "added_strong": Style(fg=ANSI_GREEN, bold=True),
     "warning": Style(fg=ANSI_YELLOW),
+    "warning_strong": Style(fg=ANSI_YELLOW, bold=True),
     "draft": Style(fg=ANSI_YELLOW),
+    "draft_strong": Style(fg=ANSI_YELLOW, bold=True),
     "pending": Style(fg=ANSI_YELLOW),
     "danger": Style(fg=ANSI_RED),
+    "danger_strong": Style(fg=ANSI_RED, bold=True),
     "removed": Style(fg=ANSI_RED),
     "branch": Style(fg=ANSI_MAGENTA),
     "code": Style(fg=ANSI_MAGENTA),
     "link": Style(fg=ANSI_BLUE, underline=True),
+    "neutral_label": Style(dim=True, reverse=True),
+}
+
+# Check status metadata: `(sign, bold_role, words)` (MON §5, §6).
+STATUS_META: dict[str, tuple[str, str, str]] = {
+    "failed": ("✗", "danger_strong", "Checks failed"),
+    "pending": ("●", "warning_strong", "Checks in progress"),
+    "cancelled": ("⊘", "muted_strong", "Checks cancelled"),
+    "passed": ("✓", "success_strong", "Checks green"),
+    "skipped": ("\u2013", "muted_strong", "Checks skipped"),
+    "unavailable": ("?", "muted_strong", "Checks unavailable"),
+    "none": ("·", "muted_strong", "No checks"),
 }
 
 
 def style_for(role: str) -> Style:
     """Look up a Style by semantic role name."""
     return ROLE_STYLES[role]
+
+
+def label_style(hex_color: str | None) -> Style:
+    """Return RGB label Style from a 6-digit GitHub hex color, or neutral badge when malformed."""
+    if not hex_color or not _HEX6_RE.fullmatch(hex_color):
+        return ROLE_STYLES["neutral_label"]
+    r = int(hex_color[0:2], 16)
+    g = int(hex_color[2:4], 16)
+    b = int(hex_color[4:6], 16)
+    brightness = 299 * r + 587 * g + 114 * b
+    fg = LABEL_DARK_RGB if brightness > LABEL_BRIGHTNESS_THRESHOLD else LABEL_LIGHT_RGB
+    return Style(rgb_fg=fg, rgb_bg=(r, g, b))
