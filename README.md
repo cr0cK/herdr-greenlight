@@ -96,3 +96,7 @@ make check
 `make check` runs `ruff check`, `ruff format --check`, the UI composition check
 (`scripts/check_ui.py`), and `pytest`. Open a pull request with a Conventional Commits title; once CI
 passes, squash merge it into `main` and release-please prepares the next release.
+
+## License
+
+[MIT](LICENSE)
