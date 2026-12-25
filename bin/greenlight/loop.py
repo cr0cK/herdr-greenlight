@@ -23,7 +23,7 @@ from greenlight.events import (
 )
 from greenlight.terminal import Terminal, TerminalClosed
 from greenlight.ui.components import FrameInfo, Page
-from greenlight.ui.grid import Grid, ViewportRegion
+from greenlight.ui.grid import Grid, ViewportRegion, copy_sequence
 
 
 class App(Protocol):
@@ -92,6 +92,10 @@ class LoopContext:
 
         thread = threading.Thread(target=_worker, name=f"greenlight-{key}", daemon=True)
         thread.start()
+
+    def copy(self, text: str) -> None:
+        """Send `text` to the clipboard of the user's terminal, which never says whether it took it."""
+        self._terminal.write(copy_sequence(text))
 
     def set_timer(self, name: str, delay_s: float, *, repeat: bool = False) -> None:
         """Schedule or replace a named timer firing a TimerEvent after `delay_s` seconds."""

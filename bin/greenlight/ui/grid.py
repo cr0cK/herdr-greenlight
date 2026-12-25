@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 from typing import Any
 
@@ -104,6 +105,11 @@ def _sgr_sequence(style: Style, *, no_color: bool) -> str:
             r, g, b = style.rgb_bg
             codes.append(f"48;2;{r};{g};{b}")
     return f"\x1b[{';'.join(codes)}m"
+
+
+def copy_sequence(text: str) -> bytes:
+    """Ask the user's terminal, a remote one included, to put `text` in its clipboard (OSC 52)."""
+    return b"\x1b]52;c;" + base64.b64encode(text.encode()) + b"\x07"
 
 
 def _osc8(url: str) -> str:

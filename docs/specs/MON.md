@@ -64,8 +64,9 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
   anything is being read. **Settings** does not move when it does.
   - On the narrow detail, the header holds **Back** and the pull request's `<repository> #<number>`
     instead.
-  - On the settings page, in both layouts, it holds **Back**, `Settings`, and at the right, dim, the
-    plugin's version (`v0.1.0`), the one of `herdr-plugin.toml`.
+  - On the settings page, it holds **Back**, `Settings`, and at the right, dim, the plugin's version
+    (`v0.1.0`), the one of `herdr-plugin.toml`. In the wide layout, they are over the right column, and
+    `Greenlight` and the age stay over the left one.
   - It is 3 rows: a blank one, the text, and a line across the screen.
 - **The narrow home page**, under the header, scrolls as one: the quotas, then the pull requests. The
   quotas come first because they are a few lines, while the list can be long.
@@ -116,7 +117,8 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
 - **Open on GitHub** is both a link (OSC 8) and a target:
   - on the phone, a tap on it opens the link on the phone, and never reaches the plugin (`PLG` §6). The
     phone's system picks the app: GitHub's when it is installed and handles its links;
-  - on a desktop, a click opens the host's browser, and Ctrl+click is herdr's own.
+  - on a desktop, a click opens the host's browser. Ctrl+click does the same: herdr does not open the links
+    of a popup itself.
   - A link in a description is the same: a link and a target, with the same failure.
   - The phone also opens an address written in full in a title, instead of the pull request: accepted.
 - **Keys**:
@@ -149,9 +151,10 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
 - Arrows are read in both forms a terminal sends (`ESC [ A` and `ESC O A`). A lone `Esc` acts after
   50 ms without a following byte.
 - **The host's browser** is `xdg-open`, or `open` on macOS, started without a shell. When there is
-  none, or no display on Linux, or it fails, a line at the bottom reads
-  `No browser on this host. Ctrl+click the button.` for 5 seconds. (`WIDE-NO-BROWSER`) It is herdr's
-  default gesture; a user who changed it knows theirs.
+  none, or no display on Linux, or it fails, the link is sent to the clipboard of the user's terminal (OSC 52),
+  on their own machine when herdr is remote, and a line at the bottom reads
+  `No browser opened on this host. The link was sent to your clipboard.` for 5 seconds. (`WIDE-NO-BROWSER`) The terminal does not
+  answer, so the line says sent, not copied.
 
 ## 5. Pull requests
 
@@ -386,10 +389,13 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
 
 ### The settings page
 
-- **Settings** or `s` opens it, over both columns in the wide layout. **Back**, `Esc` or `←` returns to
+- **Settings** or `s` opens it, in the right column in the wide layout, where the button is: a phone that
+  shows a part of a wide screen sees it at once. **Back**, `Esc` or `←` returns to
   what was shown, at the same place; when that was a detail emptied meanwhile, to the home page, or to
   the list in the wide layout. It scrolls as one page, at most 60 columns wide, and keeps what it shows
   on a resize. (`SETTINGS`, `WIDE-SETTINGS`)
+- In the wide layout, the list stays in the left column and still scrolls. The settings have the focus,
+  and the keys. A tap on a pull request closes them and shows it.
 - **Opening it reads the file again**, and what it says applies at once, as at the plugin's opening, its
   errors shown or cleared. When `author` or `exclude` is no longer the list's, that is a change like one
   made on the page.
@@ -419,8 +425,8 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
     command ended as in §7, with nothing shown nor kept; shown again, it is read at once, its last try
     however recent.
   - An account or a repository changed empties the list, kept one included, and the detail with it. The
-    pull requests are read again, once, when the page closes, never while it is open, and read
-    `Loading…` until then. When that read fails, its message is alone: what was left out never comes
+    pull requests are read again, once, when the page closes, never while it is open: the list beside it
+    reads `Pull requests are read when Settings closes.`, then `Loading…`. When that read fails, its message is alone: what was left out never comes
     back.
 - **What cannot be changed** is said in its place, and the file is left as it is (`SETTINGS-ERROR`):
   - a key that is not valid shows its line: for `hide_agents` in place of the boxes, for `threshold` in
@@ -430,7 +436,7 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
   - over 100 left out, the change is refused: `100 are left out already. Edit config.json to change more.`
   - a file that cannot be written, that stopped being valid meanwhile, or that has no directory (§2) gives
     `config.json could not be written.` and the control goes back. These last two show under the header,
-    until the next change.
+    in the right column in the wide layout, until the next change.
 - **Keys**: `↑` `↓` move from row to row, shown by the bar of §4 on the row of the text; `Space` or `Enter`
   ticks a box; `+` and `-` raise or lower the share. On an account, `-` is **↑** and `+` is **↓**, and the
   selection follows it. `PgUp`, `PgDn`, `Home`, `End`, `q` and `Ctrl+C` act as on the list.
@@ -489,7 +495,7 @@ additions are in `MON.kit.js`. The data is fictional. Narrow states are 48x40, w
 | `WIDE-NO-BROWSER` | §4 the line at the bottom |
 | `SETTINGS` | §9 the page, an account left out, a repository left out |
 | `SETTINGS-ERROR` | §9 `threshold` not valid, and the accounts that could not be read |
-| `WIDE-SETTINGS` | §9 the same page in the wide layout, moved by keys |
+| `WIDE-SETTINGS` | §9 the same page beside the list, in the wide layout, moved by keys |
 
 ## Plans
 

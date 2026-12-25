@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 import time
@@ -277,7 +278,9 @@ def test_pty_selection_moves_and_leaves_with_detail_open_and_closed(spawn_pty, t
     assert pty.termios_attrs() == pty.initial_termios
 
 
-def test_pty_open_browser_present_missing_and_no_display(spawn_pty, tmp_path: Path):
+def test_pty_open_browser_present_missing_failing_and_no_display(spawn_pty, tmp_path: Path):
+    copied = b"\x1b]52;c;" + base64.b64encode(b"https://github.com/avery/reed/pull/401") + b"\x07"
+    said = b"No browser opened on this host. The link was sent to your clipboard."
     payload = {
         "data": {
             "viewer": {"login": "avery"},
@@ -312,8 +315,11 @@ def test_pty_open_browser_present_missing_and_no_display(spawn_pty, tmp_path: Pa
         "https://github.com/avery/reed/pull/401",
         "https://github.com/avery/reed/pull/401",
     ]
+    # Long enough for the loop to take both answers.
+    time.sleep(0.3)
     pty1.send(b"q")
     assert pty1.wait_exit() == 0
+    assert copied not in bytes(pty1.buf)
 
     # 2. Without browser binary (DISPLAY set, no xdg-open): `o` shows footer message.
     bin_no_browser = tmp_path / "bin-no-browser"
@@ -327,7 +333,7 @@ def test_pty_open_browser_present_missing_and_no_display(spawn_pty, tmp_path: Pa
     pty2.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
     pty2.clear_buffer()
     pty2.send(b"o")
-    pty2.wait_for(lambda b: b"No browser on this host. Ctrl+click the button." in b)
+    pty2.wait_for(lambda b: said in b and copied in b)
     pty2.send(b"q")
     assert pty2.wait_exit() == 0
 
@@ -341,9 +347,26 @@ def test_pty_open_browser_present_missing_and_no_display(spawn_pty, tmp_path: Pa
     pty3.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
     pty3.clear_buffer()
     pty3.send(b"\x1b[<0;70;18M\x1b[<0;70;18m")
-    pty3.wait_for(lambda b: b"No browser on this host. Ctrl+click the button." in b)
+    pty3.wait_for(lambda b: said in b and copied in b)
     pty3.send(b"q")
     assert pty3.wait_exit() == 0
+
+    # 4. With a browser that fails: the same, once it has failed.
+    bin_fails = tmp_path / "bin-fails"
+    _install_gh_sequence(bin_fails, tmp_path / "s4", [payload])
+    _write_exe(bin_fails / "xdg-open", "import sys\nsys.exit(3)\n")
+    pty4 = spawn_pty(
+        [sys.executable, str(GL_SCRIPT), "monitor"],
+        cols=120,
+        rows=24,
+        extra_env={"PATH": str(bin_fails), "DISPLAY": ":0"},
+    )
+    pty4.wait_for(lambda b: b"Browser test PR" in b and b"Open on GitHub" in b)
+    pty4.clear_buffer()
+    pty4.send(b"o")
+    pty4.wait_for(lambda b: said in b and copied in b)
+    pty4.send(b"q")
+    assert pty4.wait_exit() == 0
 
 
 def test_pty_kept_list_never_waits_for_github_and_slow_gh_config_never_blocks_first_frame(spawn_pty, tmp_path: Path):

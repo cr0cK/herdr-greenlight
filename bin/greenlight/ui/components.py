@@ -2010,13 +2010,19 @@ class Columns:
     left: Viewport
     right: Viewport
     focus: FocusSide = "list"
+    # Fixed at the top of the right column, which scrolls under it.
+    right_banner: Message | None = None
+
+    def _banner_rows(self, height: int, right_width: int) -> int:
+        return min(height, self.right_banner.measure(right_width)) if self.right_banner else 0
 
     def measure_regions(self, row: int, col: int, height: int, width: int) -> tuple[ViewportRegion, ViewportRegion]:
         left_width = width // 2
         right_width = width - left_width
+        banner = self._banner_rows(height, right_width)
         return (
             self.left.measure_region(row, col, height, left_width),
-            self.right.measure_region(row, col + left_width, height, right_width),
+            self.right.measure_region(row + banner, col + left_width, height - banner, right_width),
         )
 
     def draw(self, grid: Grid, row: int, col: int, height: int, width: int) -> None:
@@ -2055,7 +2061,10 @@ class Columns:
             grid.fill_rect(row, divider_col, height, DIVIDER_WIDTH, DIVIDER_ACTIVE_CHAR, style=style_for("accent"))
         else:
             grid.fill_rect(row, divider_col, height, DIVIDER_WIDTH, DIVIDER_CHAR, style=style_for("muted"))
-        self.right.draw(grid, row, col + left_width, height, right_width)
+        banner = self._banner_rows(height, right_width)
+        if self.right_banner and banner:
+            self.right_banner.draw(grid, row, col + left_width, right_width)
+        self.right.draw(grid, row + banner, col + left_width, height - banner, right_width)
 
 
 @dataclass(frozen=True)
@@ -2063,6 +2072,8 @@ class Page:
     """Root screen layout handling Too small, narrow/wide breakpoints, header, banner, body, and footer."""
 
     header: Header
+    # In the wide layout, drawn over the right column, in place of the header's own right half.
+    right_header: Header | None = None
     narrow: Viewport | None = None
     wide: Columns | None = None
     body: Viewport | None = None
@@ -2107,6 +2118,11 @@ class Page:
             return FrameInfo(layout="too_small", regions=())
 
         self.header.draw(grid, grid.cols)
+        if layout == "wide" and self.right_header is not None:
+            left_width = grid.cols // 2
+            right = Grid(grid.cols - left_width, HEADER_ROWS)
+            self.right_header.draw(right, right.cols)
+            grid.blit(right, 0, left_width)
         body_top, banner_h, body_height, footer_h = self._body_geometry(grid.cols, grid.rows)
         if self.banner is not None and banner_h > 0:
             self.banner.draw(grid, HEADER_ROWS + HEADER_GAP, 0, grid.cols)
@@ -2126,7 +2142,7 @@ class Page:
 
 @dataclass(frozen=True)
 class Settings(Viewport):
-    """Keep adjustments near their labels on a wide screen, which scrolls over its whole width."""
+    """Keep adjustments near their labels in a wide column, which scrolls over its whole width."""
 
     def _content_width(self, width: int) -> int:
         return min(width, SETTINGS_WIDTH)

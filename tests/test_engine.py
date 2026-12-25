@@ -396,8 +396,8 @@ def test_viewport_scroll_anchor_preserves_wrapped_child_and_clamps():
 
 
 def test_page_footer_wraps_and_reserves_rows():
-    footer_text = "No browser on this host. Ctrl+click the button."
-    for cols, expected_footer_rows in ((36, 2), (48, 2), (120, 1)):
+    footer_text = "No browser opened on this host. The link was sent to your clipboard."
+    for cols, expected_footer_rows in ((36, 3), (48, 2), (120, 1)):
         grid = Grid(cols, 12)
         body_items = [Message(f"body-{i}") for i in range(10)]
         page = Page(

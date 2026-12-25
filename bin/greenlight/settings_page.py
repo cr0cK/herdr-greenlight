@@ -10,6 +10,7 @@ from greenlight.settings import Change, Control, controls
 from greenlight.ui import (
     MINUS_SIGN,
     Button,
+    Columns,
     Component,
     Header,
     Heading,
@@ -20,6 +21,7 @@ from greenlight.ui import (
     Settings,
     Threshold,
     Toggle,
+    Viewport,
     ViewportRegion,
 )
 
@@ -34,6 +36,7 @@ class SettingsPage:
     restored: set[str] = field(default_factory=set)
     message: str | None = None
     scroll: ScrollState = field(default_factory=ScrollState)
+    list_scroll: ScrollState = field(default_factory=ScrollState)
     selected: str | None = None
     keyboard: bool = False
     rows: list[Control] = field(default_factory=list)
@@ -164,11 +167,16 @@ class SettingsPage:
             children.append(Message("No open pull request."))
         return children
 
-    def view(self, *, wide: bool) -> Page:
+    def view(self, beside: tuple[Header, Viewport] | None = None) -> Page:
+        """Draw the page alone, or in the right column with the list's header and viewport beside it."""
+        header = Header(page="Settings", version=self.version, back=Button("Back", action="back", variant="secondary"))
+        banner = Message(self.message, tone="warning", gap="row") if self.message else None
+        body = Settings(children=self._children(wide=beside is not None), scroll=self.scroll, region_id="settings")
+        if beside is None:
+            return Page(header=header, banner=banner, body=body)
+        left_header, left = beside
         return Page(
-            header=Header(
-                page="Settings", version=self.version, back=Button("Back", action="back", variant="secondary")
-            ),
-            banner=Message(self.message, tone="warning", gap="row") if self.message else None,
-            body=Settings(children=self._children(wide=wide), scroll=self.scroll, region_id="settings"),
+            header=left_header,
+            right_header=header,
+            wide=Columns(left=left, right=body, focus="detail", right_banner=banner),
         )

@@ -190,7 +190,7 @@ def test_rule3_p1_components_use_only_theme_16_colors():
             ),
             focus="detail",
         ),
-        footer=Message("No browser on this host. Ctrl+click the button.", tone="warning"),
+        footer=Message("No browser opened on this host. The link was sent to your clipboard.", tone="warning"),
     )
     page.render(grid)
     assert_only_theme_role_colors(grid.render_diff(None, no_color=False))

@@ -5,10 +5,11 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable, Mapping
+from copy import copy
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from greenlight.browser import NO_BROWSER_MESSAGE, find_browser, open_url
+from greenlight.browser import NO_BROWSER_MESSAGE, find_browser, is_web_url, open_url
 from greenlight.config import (
     PRS_BLOCKED_MESSAGE,
     Config,
@@ -81,6 +82,7 @@ from greenlight.ui import (
 EMPTY_MESSAGE = "No open pull request."
 NO_AGENT_MESSAGE = "No agent found on this host."
 LOADING_MESSAGE = "Loading…"
+READ_AFTER_SETTINGS_MESSAGE = "Pull requests are read when Settings closes."
 DETAIL_GONE_MESSAGE = "No longer in the list: merged, closed or filtered out."
 
 PR_REFRESH_INTERVAL_S = 120.0
@@ -494,10 +496,16 @@ class MonitorApp:
         if region_id == "settings" and self.settings:
             return self.settings.scroll
         if region_id in ("main", "list"):
-            return self._list_scroll
+            return self._shown_list_scroll()
         if region_id == "detail":
             return self._detail_scroll
         return None
+
+    def _shown_list_scroll(self) -> ScrollState:
+        """The list's scroll, but its own beside settings opened in the narrow layout, whose place Back restores."""
+        if self.settings and self._last_non_small != "wide":
+            return self.settings.list_scroll
+        return self._list_scroll
 
     def _ensure_frame(self, ctx: LoopContext) -> FrameInfo:
         expected_layout = layout_for(ctx.cols, ctx.rows)
@@ -520,15 +528,17 @@ class MonitorApp:
         return region
 
     def _open_url(self, url: str, ctx: LoopContext) -> None:
-        if not url:
+        if not is_web_url(url):
             return
         if find_browser(env=self._env) is None:
-            self._show_no_browser_footer(ctx)
+            self._copy_instead(url, ctx)
             return
         env = self._env
-        ctx.submit("open_browser", lambda: open_url(url, env=env))
+        ctx.submit(f"open_browser:{url}", lambda: open_url(url, env=env))
 
-    def _show_no_browser_footer(self, ctx: LoopContext) -> None:
+    def _copy_instead(self, url: str, ctx: LoopContext) -> None:
+        """No browser opened: a popup's links cannot be Ctrl+clicked in herdr, so give the link another way."""
+        ctx.copy(url)
         self._footer_message = NO_BROWSER_MESSAGE
         self._layout_dirty = True
         ctx.set_timer("clear_footer", self._footer_duration_s, repeat=False)
@@ -733,9 +743,9 @@ class MonitorApp:
                 self._sync_settings()
             self._layout_dirty = True
             return
-        if event.key == "open_browser":
+        if event.key.startswith("open_browser:"):
             if event.error is not None or event.value is False:
-                self._show_no_browser_footer(ctx)
+                self._copy_instead(event.key.removeprefix("open_browser:"), ctx)
             return
 
         if event.key == "load_cache" or event.key.startswith("load_cache:"):
@@ -787,9 +797,14 @@ class MonitorApp:
         action = event.target.action
         layout = layout_for(ctx.cols, ctx.rows)
 
-        if self.settings:
+        if self.settings and action != "select_pr":
             self._settings_action(action, ctx, event.target.payload)
             return
+        if self.settings:
+            # A pull request of the list beside the settings: close them, then show it.
+            shown = self._shown_list_scroll()
+            self._settings_action("back", ctx)
+            self._list_scroll = shown
         if action == "settings":
             self._handle_key("s", ctx)
             return
@@ -863,6 +878,8 @@ class MonitorApp:
             opening = self._settings_queue.submit(ctx)
             known = self._known_repositories()
             self.settings = SettingsPage(opening, repositories=Repositories(known, self._viewer_login))
+            if not self._on_quota(self._list_scroll):
+                self.settings.list_scroll = copy(self._list_scroll)
             self._layout_dirty = True
             return
         if key == "r":
@@ -998,7 +1015,9 @@ class MonitorApp:
 
         if not self._ordered_prs:
             if self._pr_error is None:
-                items.append(Message(EMPTY_MESSAGE if self._has_loaded else LOADING_MESSAGE))
+                deferred = self.settings and self._deferred_refresh and self._fetch_in_flight is None
+                waiting = READ_AFTER_SETTINGS_MESSAGE if deferred else LOADING_MESSAGE
+                items.append(Message(EMPTY_MESSAGE if self._has_loaded else waiting))
             return items
 
         for group in self._groups:
@@ -1007,7 +1026,7 @@ class MonitorApp:
                 selection: SelectionState = "off"
                 if pr.id == self._selected_id:
                     if wide:
-                        selection = "active" if self._wide_focus == "list" else "inactive"
+                        selection = "active" if self._wide_focus == "list" and not self.settings else "inactive"
                     elif self._narrow_selection_shown:
                         selection = "active"
                 items.append(
@@ -1121,11 +1140,20 @@ class MonitorApp:
         return quota_section(rows or [Message(NO_AGENT_MESSAGE, scroll_key="quota:empty")])
 
     def view(self, ctx: LoopContext) -> Page:
-        if self.settings:
-            self._layout_dirty = False
-            return self.settings.view(wide=layout_for(ctx.cols, ctx.rows) == "wide")
         now = self._now_fn()
         layout = layout_for(ctx.cols, ctx.rows)
+        if self.settings:
+            self._layout_dirty = False
+            if layout != "wide":
+                return self.settings.view()
+            if self._settings_queue.changing_filters:
+                # Not the old list, whose pull requests could be tapped: a failed save brings it back as it was.
+                waiting = Viewport(children=[Message(READ_AFTER_SETTINGS_MESSAGE)], region_id="loading")
+                return self.settings.view((Header(), waiting))
+            header = Header(age=format_header_age(self._fetched_at, now, wide=True))
+            children = self.build_pr_list_components(wide=True, now=now)
+            left = Viewport(children=children, scroll=self._shown_list_scroll(), region_id="list")
+            return self.settings.view((header, left))
         if layout in ("narrow", "wide"):
             self._last_non_small = layout
         self._layout_dirty = False

@@ -94,9 +94,9 @@ class ExpectedScreen:
         self.put(1, self.cols - 2 - len(action), action, S_ACCENT_B)
         self.put(2, 0, "─" * self.cols, S_MUTED)
 
-    def header_detail(self, repo_num: str) -> None:
-        self.put(1, 2, "Back", S_ACCENT_B)
-        self.put(1, 16, repo_num, S_STRONG)
+    def header_detail(self, repo_num: str, col: int = 0) -> None:
+        self.put(1, col + 2, "Back", S_ACCENT_B)
+        self.put(1, col + 16, repo_num, S_STRONG)
         self.put(2, 0, "─" * self.cols, S_MUTED)
 
     def heading(self, row: int, col: int, width: int, text: str) -> None:
@@ -139,8 +139,9 @@ def _fill_sample_pr_list(
     width: int,
     max_row: int,
     first_selection: str = "off",
+    without: str = "",
 ) -> None:
-    """Populate the 11 fictional PRs from docs/specs/mockups/MON.html onto `exp`."""
+    """Populate the 11 fictional PRs from docs/specs/mockups/MON.html onto `exp`, but those of repository `without`."""
     wide = width >= 60
 
     def _pr(
@@ -151,7 +152,9 @@ def _fill_sample_pr_list(
         title: str,
         row2_runs: list[tuple[str, Style] | tuple[str, Style, str]],
         sel: str = "off",
-    ) -> None:
+    ) -> int:
+        if row2_runs[0][0] == without:
+            return 0
         if width == 36:
             title = {
                 "#284": "Restore the cursor after…",
@@ -181,12 +184,13 @@ def _fill_sample_pr_list(
             elif sel == "inactive":
                 exp.put(r + 1, 0, "│", S_MUTED)
             exp.put_runs(r + 1, 4, row2_runs)
+        return 3
 
     r = start_row
     if r < max_row:
-        exp.heading(r, 0, width, "avery · 5")
+        exp.heading(r, 0, width, "avery · 3" if without == "icebox" else "avery · 5")
     r += 1
-    _pr(
+    r += _pr(
         r,
         "✗",
         S_DANGER_B,
@@ -209,8 +213,7 @@ def _fill_sample_pr_list(
         ],
         sel=first_selection,
     )
-    r += 3
-    _pr(
+    r += _pr(
         r,
         "✓",
         S_SUCCESS_B,
@@ -226,8 +229,7 @@ def _fill_sample_pr_list(
             (" ui ", L_UI),
         ],
     )
-    r += 3
-    _pr(
+    r += _pr(
         r,
         "●",
         S_WARNING_B,
@@ -245,8 +247,7 @@ def _fill_sample_pr_list(
             (" tests ", L_TESTS),
         ],
     )
-    r += 3
-    _pr(
+    r += _pr(
         r,
         "⊘",
         S_MUTED_B,
@@ -262,8 +263,7 @@ def _fill_sample_pr_list(
             (" build ", L_BUILD),
         ],
     )
-    r += 3
-    _pr(
+    r += _pr(
         r,
         "·",
         S_MUTED_B,
@@ -279,11 +279,10 @@ def _fill_sample_pr_list(
             (" docs ", L_DOCS),
         ],
     )
-    r += 3
     if r < max_row:
         exp.heading(r, 0, width, "acme · 6")
     r += 1
-    _pr(
+    r += _pr(
         r,
         "\u2013",
         S_MUTED_B,
@@ -299,8 +298,7 @@ def _fill_sample_pr_list(
             (" docs ", L_DOCS),
         ],
     )
-    r += 3
-    _pr(
+    r += _pr(
         r,
         "?",
         S_MUTED_B,
@@ -320,8 +318,7 @@ def _fill_sample_pr_list(
             (" tests ", L_TESTS),
         ],
     )
-    r += 3
-    _pr(
+    r += _pr(
         r,
         "●",
         S_WARNING_B,
@@ -337,8 +334,7 @@ def _fill_sample_pr_list(
             (" build ", L_BUILD),
         ],
     )
-    r += 3
-    _pr(
+    r += _pr(
         r,
         "✗",
         S_DANGER_B,
@@ -354,8 +350,7 @@ def _fill_sample_pr_list(
             (" fix ", L_FIX),
         ],
     )
-    r += 3
-    _pr(
+    r += _pr(
         r,
         "·",
         S_MUTED_B,
@@ -371,8 +366,7 @@ def _fill_sample_pr_list(
             (" docs ", L_DOCS),
         ],
     )
-    r += 3
-    _pr(
+    r += _pr(
         r,
         "✓",
         S_SUCCESS_B,
@@ -825,7 +819,7 @@ def test_screen_wide_no_browser_120x40():
         exp.put(r, 59, "│", S_MUTED)
     _quota_rows(exp, col=60)
     _fill_detail_284(exp, col=60, width=60, start_row=14, max_row=39, wide=True, gone=False)
-    exp.put(39, 2, "No browser on this host. Ctrl+click the button.", S_WARNING)
+    exp.put(39, 2, "No browser opened on this host. The link was sent to your clipboard.", S_WARNING)
     exp.assert_matches(grid)
 
 
@@ -1097,44 +1091,52 @@ def test_screen_settings(state, width):
     grid = Grid(width, rows)
     frame = app.view(_make_ctx(width, rows)).render(grid)
     exp = ExpectedScreen(width, rows)
-    exp.header_detail("Settings")
+    wide = state == "WIDE-SETTINGS"
+    left = 60 if wide else 0
+    w = width - left
+    if wide:
+        exp.put(1, 2, "Greenlight", S_ACCENT_B)
+        exp.put(1, 14, "updated 2 min ago", S_MUTED)
+        _fill_sample_pr_list(exp, start_row=4, width=60, max_row=40, first_selection="inactive", without="icebox")
+        for r in range(4, 40):
+            exp.put(r, 59, "┃", S_ACCENT)
+    exp.header_detail("Settings", left)
     exp.put(1, width - 2 - len(version), version, S_MUTED)
-    w = min(60, width)
-    exp.heading(4, 0, w, "Agents")
+    exp.heading(4, left, w, "Agents")
 
     def box(y, label, kind="agent", checked=True, arrows=""):
-        x = 4 if kind == "repository" else 2
+        x = left + (4 if kind == "repository" else 2)
         exp.put(y, x, "[x]" if checked else "[ ]", S_SUCCESS_B if checked else S_MUTED_B)
         exp.put(y, x + 4, label, S_STRONG if kind == "account" else S_FG)
         if "↑" in arrows:
-            exp.put(y, w - 9, "↑", S_ACCENT_B)
+            exp.put(y, width - 9, "↑", S_ACCENT_B)
         if "↓" in arrows:
-            exp.put(y, w - 3, "↓", S_ACCENT_B)
+            exp.put(y, width - 3, "↓", S_ACCENT_B)
 
     box(5, "Claude")
     box(7, "Codex")
     box(9, "Antigravity", checked=False)
-    exp.heading(13, 0, w, "Accounts and repositories")
+    exp.heading(13, left, w, "Accounts and repositories")
     box(14, "avery", "account", arrows="↓")
     if state == "SETTINGS-ERROR":
         exp.put(11, 2, "config.json: threshold is not valid.", S_WARNING)
         box(16, "acme", "account", arrows="↑")
         exp.put(18, 2, "Could not reach GitHub.", S_DANGER)
     else:
-        exp.put(11, 2, "Yellow from ", S_FG)
-        exp.put(11, 14, "80 %", S_WARNING_B)
-        exp.put(11, w - 9, "\u2212", S_ACCENT_B)
-        exp.put(11, w - 3, "+", S_ACCENT_B)
+        exp.put(11, left + 2, "Yellow from ", S_FG)
+        exp.put(11, left + 14, "80 %", S_WARNING_B)
+        exp.put(11, width - 9, "\u2212", S_ACCENT_B)
+        exp.put(11, width - 3, "+", S_ACCENT_B)
         box(16, "icebox", "repository", False)
         box(18, "reed", "repository")
         box(20, "acme", "account", arrows="↑↓")
         box(22, "sprig", "repository")
         box(24, "twill", "repository")
         box(26, "orbit", "account", False, "↑")
-        if state == "WIDE-SETTINGS":
-            exp.put(20, 0, "▌", S_ACCENT)
+        if wide:
+            exp.put(20, left, "▌", S_ACCENT)
     exp.assert_matches(grid)
-    assert frame.region("settings").cols == width
+    assert frame.region("settings").cols == w
     assert_narrow_targets_valid(grid.targets, settings_page=True, regions=frame.regions)
 
 

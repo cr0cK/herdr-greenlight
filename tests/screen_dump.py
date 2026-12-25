@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -439,7 +440,15 @@ def build_state_app(name: str) -> tuple[MonitorApp, int, int]:
                 "threshold": 40 if error else 80,
             }
         )
-        app = MonitorApp(env={}, config_result=result, auto_fetch=False)
+        snapshot = sample_snapshot()
+        kept = tuple(pr for pr in snapshot.prs if pr.repo != "icebox")
+        app = MonitorApp(
+            env={},
+            config_result=result,
+            now_fn=lambda: MOCK_NOW,
+            initial_snapshot=replace(snapshot, prs=kept, total_count=len(kept)),
+            auto_fetch=False,
+        )
         page = app.settings = SettingsPage("fixture", version="v0.1.0")
         page.repositories = (
             Repositories(error="Could not reach GitHub.")
@@ -577,7 +586,7 @@ def _base_app(name: str) -> tuple[MonitorApp, int, int]:
             env=env,
             now_fn=now_fn,
             initial_snapshot=sample_snapshot(),
-            footer_message="No browser on this host. Ctrl+click the button.",
+            footer_message="No browser opened on this host. The link was sent to your clipboard.",
             auto_fetch=False,
         )
         return app, cols, rows
