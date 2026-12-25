@@ -2063,6 +2063,8 @@ class Page:
     """Root screen layout handling Too small, narrow/wide breakpoints, header, banner, body, and footer."""
 
     header: Header
+    # In the wide layout, drawn over the right column, in place of the header's own right half.
+    right_header: Header | None = None
     narrow: Viewport | None = None
     wide: Columns | None = None
     body: Viewport | None = None
@@ -2107,6 +2109,11 @@ class Page:
             return FrameInfo(layout="too_small", regions=())
 
         self.header.draw(grid, grid.cols)
+        if layout == "wide" and self.right_header is not None:
+            left_width = grid.cols // 2
+            right = Grid(grid.cols - left_width, HEADER_ROWS)
+            self.right_header.draw(right, right.cols)
+            grid.blit(right, 0, left_width)
         body_top, banner_h, body_height, footer_h = self._body_geometry(grid.cols, grid.rows)
         if self.banner is not None and banner_h > 0:
             self.banner.draw(grid, HEADER_ROWS + HEADER_GAP, 0, grid.cols)
@@ -2126,7 +2133,7 @@ class Page:
 
 @dataclass(frozen=True)
 class Settings(Viewport):
-    """Keep adjustments near their labels on a wide screen, which scrolls over its whole width."""
+    """Keep adjustments near their labels in a wide column, which scrolls over its whole width."""
 
     def _content_width(self, width: int) -> int:
         return min(width, SETTINGS_WIDTH)

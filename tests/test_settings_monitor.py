@@ -301,7 +301,7 @@ def test_settings_scroll_selection_and_resize_before_redraw(isolated_env):
     app.on_event(ResizeEvent(ctx.cols, ctx.rows), ctx)
     grid, _ = _render_app(app, 120, 12)
     assert app.settings.scroll.offset == offset and "▌" in "".join(grid.plain_rows())
-    app.on_event(MouseEvent("wheel_up", 6, 4), ctx)
+    app.on_event(MouseEvent("wheel_up", 6, 64), ctx)
     assert app.settings.scroll.offset == offset - 1
     task(app, ctx, "repositories")
     assert app.settings.selected == "account:team3"
@@ -498,13 +498,84 @@ def test_search_with_only_refused_pull_requests_is_an_empty_list(isolated_env, n
     assert not answer.names and (answer.error is None) == listed and (answer.viewer == "oak") == listed
 
 
-def test_wheel_scrolls_wide_settings_from_the_empty_side(isolated_env):
+def test_wheel_scrolls_the_column_under_it_beside_wide_settings(isolated_env):
     app, ctx, _, _ = launch(isolated_env, {"order": [f"Team{i}" for i in range(20)]})
-    resize(app, ctx, 120, 12)
-    app.on_event(MouseEvent("wheel_down", 6, 100), ctx)
-    assert app.settings.scroll.offset == 1
-    grid, _ = _render_app(app, 120, 12)
-    assert all(t.col + t.cols <= 60 for t in grid.targets if t.row > 3)
+    # Past 120 columns, the settings stay 60 wide, and the rest of their column scrolls them too.
+    for cols, over in ((120, 100), (200, 190)):
+        resize(app, ctx, cols, 12)
+        settings, listed = app.settings.scroll.offset, app._shown_list_scroll().offset
+        app.on_event(MouseEvent("wheel_down", 6, over), ctx)
+        assert (app.settings.scroll.offset, app._shown_list_scroll().offset) == (settings + 1, listed)
+        app.on_event(MouseEvent("wheel_down", 6, 5), ctx)
+        assert (app.settings.scroll.offset, app._shown_list_scroll().offset) == (settings + 1, listed + 1)
+        grid, _ = _render_app(app, cols, 12)
+        boxes = [t for t in grid.targets if t.action in ("space", "+", "-")]
+        assert boxes and all(cols // 2 <= t.col and t.col + t.cols <= cols // 2 + 60 for t in boxes)
+    app.on_stop()
+
+
+def test_tap_on_the_list_beside_wide_settings(isolated_env):
+    app, ctx, path, _ = launch(isolated_env, {"order": ["avery"]})
+    task(app, ctx, "repositories")
+    resize(app, ctx, 120, 40)
+    grid, _ = _render_app(app, 120, 40)
+    back = next(t for t in grid.targets if t.action == "back")
+    assert (back.row, back.col, back.rows) == (0, 60, 3)
+    # Text that is not a control does nothing.
+    for pane in [t for t in grid.targets if t.action == "focus_pane"]:
+        app.on_event(TargetEvent(pane, pane.row, pane.col), ctx)
+    assert app.settings and json.loads(path.read_text()) == {"order": ["avery"]}
+    target = [t for t in grid.targets if t.action == "select_pr"][1]
+    assert target.payload != app._selected_id and target.col + target.cols <= 60
+    app.on_event(TargetEvent(target, target.row, target.col), ctx)
+    assert app.settings is None and app._selected_id == target.payload and app._wide_focus == "list"
+    app.on_stop()
+
+
+def test_list_beside_settings_opened_on_a_phone_leaves_its_place_there(isolated_env):
+    app, ctx, _, _ = launch(isolated_env, {})
+    task(app, ctx, "repositories")
+    keys(app, ctx, "esc")
+    resize(app, ctx, 48, 12)
+    _render_app(app, 48, 12)
+    for _ in range(9):
+        app.on_event(MouseEvent("wheel_down", 6, 5), ctx)
+    before, _ = _render_app(app, 48, 12)
+    for tapped in (False, True):
+        keys(app, ctx, "s")
+        task(app, ctx, "settings")
+        resize(app, ctx, 120, 12)
+        for _ in range(4):
+            app.on_event(MouseEvent("wheel_down", 6, 5), ctx)
+            shown, _ = _render_app(app, 120, 12)
+        if tapped:
+            target = [t for t in shown.targets if t.action == "select_pr"][-1]
+            app.on_event(TargetEvent(target, target.row, target.col), ctx)
+            after, _ = _render_app(app, 120, 12)
+            # The same rows in view, but for the selection's bar and the divider.
+            assert app._selected_id == target.payload
+            assert [row[1:59] for row in after.cells[4:]] == [row[1:59] for row in shown.cells[4:]]
+        else:
+            resize(app, ctx, 48, 12)
+            keys(app, ctx, "esc")
+            assert _render_app(app, 48, 12)[0].cells == before.cells
+    app.on_stop()
+
+
+def test_list_beside_wide_settings_says_when_it_is_read_again(isolated_env):
+    app, ctx, _, _ = launch(isolated_env, {})
+    task(app, ctx, "repositories")
+    resize(app, ctx, 120, 40)
+    tap(app, ctx, "repository:avery/reed")
+    task(app, ctx, "settings")
+    rows = _render_app(app, 120, 40)[0].plain_rows()
+    assert "Pull requests are read again when Settings closes." in rows[4][:60]
+    assert "updated" not in rows[1]
+    keys(app, ctx, "esc")
+    rows = _render_app(app, 120, 40)[0].plain_rows()
+    assert rows[4][:60].strip(" │") == "Loading…"
+    task(app, ctx, "pr_fetch")
+    assert "Weave change" in "\n".join(_render_app(app, 120, 40)[0].plain_rows())
     app.on_stop()
 
 

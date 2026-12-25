@@ -81,6 +81,7 @@ from greenlight.ui import (
 EMPTY_MESSAGE = "No open pull request."
 NO_AGENT_MESSAGE = "No agent found on this host."
 LOADING_MESSAGE = "Loading…"
+READ_AFTER_SETTINGS_MESSAGE = "Pull requests are read again when Settings closes."
 DETAIL_GONE_MESSAGE = "No longer in the list: merged, closed or filtered out."
 
 PR_REFRESH_INTERVAL_S = 120.0
@@ -494,10 +495,16 @@ class MonitorApp:
         if region_id == "settings" and self.settings:
             return self.settings.scroll
         if region_id in ("main", "list"):
-            return self._list_scroll
+            return self._shown_list_scroll()
         if region_id == "detail":
             return self._detail_scroll
         return None
+
+    def _shown_list_scroll(self) -> ScrollState:
+        """The list's scroll, but its own beside settings opened in the narrow layout, whose place Back restores."""
+        if self.settings and self._last_non_small != "wide":
+            return self.settings.list_scroll
+        return self._list_scroll
 
     def _ensure_frame(self, ctx: LoopContext) -> FrameInfo:
         expected_layout = layout_for(ctx.cols, ctx.rows)
@@ -787,9 +794,14 @@ class MonitorApp:
         action = event.target.action
         layout = layout_for(ctx.cols, ctx.rows)
 
-        if self.settings:
+        if self.settings and action != "select_pr":
             self._settings_action(action, ctx, event.target.payload)
             return
+        if self.settings:
+            # A pull request of the list beside the settings: close them, then show it.
+            shown = self._shown_list_scroll()
+            self._settings_action("back", ctx)
+            self._list_scroll = shown
         if action == "settings":
             self._handle_key("s", ctx)
             return
@@ -998,7 +1010,8 @@ class MonitorApp:
 
         if not self._ordered_prs:
             if self._pr_error is None:
-                items.append(Message(EMPTY_MESSAGE if self._has_loaded else LOADING_MESSAGE))
+                waiting = READ_AFTER_SETTINGS_MESSAGE if self.settings and self._deferred_refresh else LOADING_MESSAGE
+                items.append(Message(EMPTY_MESSAGE if self._has_loaded else waiting))
             return items
 
         for group in self._groups:
@@ -1007,7 +1020,7 @@ class MonitorApp:
                 selection: SelectionState = "off"
                 if pr.id == self._selected_id:
                     if wide:
-                        selection = "active" if self._wide_focus == "list" else "inactive"
+                        selection = "active" if self._wide_focus == "list" and not self.settings else "inactive"
                     elif self._narrow_selection_shown:
                         selection = "active"
                 items.append(
@@ -1121,11 +1134,16 @@ class MonitorApp:
         return quota_section(rows or [Message(NO_AGENT_MESSAGE, scroll_key="quota:empty")])
 
     def view(self, ctx: LoopContext) -> Page:
-        if self.settings:
-            self._layout_dirty = False
-            return self.settings.view(wide=layout_for(ctx.cols, ctx.rows) == "wide")
         now = self._now_fn()
         layout = layout_for(ctx.cols, ctx.rows)
+        if self.settings:
+            self._layout_dirty = False
+            if layout != "wide":
+                return self.settings.view()
+            header = Header(age=format_header_age(self._fetched_at, now, wide=True))
+            children = self.build_pr_list_components(wide=True, now=now)
+            left = Viewport(children=children, scroll=self._shown_list_scroll(), region_id="list")
+            return self.settings.view((header, left))
         if layout in ("narrow", "wide"):
             self._last_non_small = layout
         self._layout_dirty = False

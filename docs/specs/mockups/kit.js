@@ -111,6 +111,13 @@
           ::slotted(:not([slot]):last-child) { width: calc(13 * var(--cell)); }
           :host([repository]) b, :host([page]) b { display: none; }`,
       },
+      'x-split-header': {
+        summary: 'One header over each column',
+        source: 'bin/greenlight/ui/components.py#Page',
+        note: 'Page.right_header: the page draws it over the right column, in place of the right half of its header.',
+        html: '<slot></slot><slot name="right"></slot>',
+        css: ':host { display: grid; grid-template-columns: repeat(2, calc(60 * var(--cell))); }',
+      },
       'x-button': {
         summary: 'Header action, setting adjustment or Open on GitHub',
         source: 'bin/greenlight/ui/components.py#Button',

@@ -752,38 +752,56 @@ See the <x-text variant="link">cursor guide</x-text> for more examples.</x-descr
 <template data-state id="WIDE-SETTINGS" data-screen="Wide" data-summary="Account selected by keyboard"
   data-label="Greenlight — Account selected by keyboard" data-route="monitor / Settings" data-rules="§3, §4, §9" data-kind="happy">
   <x-page layout="wide">
-    <x-header page="Settings" version="v0.1.0" layout="wide"><x-button slot="back" variant="secondary" data-goto="WIDE-HOME">Back</x-button></x-header>
-    <x-viewport>
-      <x-settings>
-        <x-heading>Agents</x-heading>
-        <x-setting><x-toggle kind="agent" checked="yes">Claude</x-toggle></x-setting>
-        <x-setting><x-toggle kind="agent" checked="yes">Codex</x-toggle></x-setting>
-        <x-setting><x-toggle kind="agent" checked="no">Antigravity</x-toggle></x-setting>
-        <x-setting>
-          <x-threshold percent="80"></x-threshold>
-          <x-button slot="first" variant="secondary" size="adjustment">−</x-button>
-          <x-button slot="second" variant="secondary" size="adjustment">+</x-button>
-        </x-setting>
-        <x-heading>Accounts and repositories</x-heading>
-        <x-setting>
-          <x-toggle kind="account" checked="yes">avery</x-toggle>
-          <x-button slot="second" variant="secondary" size="adjustment">↓</x-button>
-        </x-setting>
-        <x-setting><x-toggle kind="repository" checked="no">icebox</x-toggle></x-setting>
-        <x-setting><x-toggle kind="repository" checked="yes">reed</x-toggle></x-setting>
-        <x-setting selected="yes">
-          <x-toggle kind="account" checked="yes">acme</x-toggle>
-          <x-button slot="first" variant="secondary" size="adjustment">↑</x-button>
-          <x-button slot="second" variant="secondary" size="adjustment">↓</x-button>
-        </x-setting>
-        <x-setting><x-toggle kind="repository" checked="yes">sprig</x-toggle></x-setting>
-        <x-setting><x-toggle kind="repository" checked="yes">twill</x-toggle></x-setting>
-        <x-setting>
-          <x-toggle kind="account" checked="no">orbit</x-toggle>
-          <x-button slot="first" variant="secondary" size="adjustment">↑</x-button>
-        </x-setting>
-      </x-settings>
-    </x-viewport>
+    <x-split-header>
+      <x-header layout="wide" age="updated 2 min ago"></x-header>
+      <x-header slot="right" page="Settings" version="v0.1.0"><x-button slot="back" variant="secondary" data-goto="WIDE-HOME">Back</x-button></x-header>
+    </x-split-header>
+    <x-columns focus="detail">
+      <x-viewport slot="list">
+        <x-heading>avery · 3</x-heading>
+        <x-pull-request status="failed" number="284" repo="reed" count="6/9" age="2 min" selection="inactive" data-goto="WIDE-HOME"><x-title slot="title">Restore the cursor after a split pane closes</x-title><x-label swatch="fix">fix</x-label> <x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label> <x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="passed" number="281" repo="reed" count="8/8" age="14 min" data-goto="WIDE-HOME"><x-title slot="title">Keep search history across tabs</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+        <x-pull-request status="cancelled" number="275" repo="reed" count="1/4" age="1 h" data-goto="WIDE-HOME"><x-title slot="title">Rebuild the release archive</x-title><x-label swatch="build">build</x-label></x-pull-request>
+        <x-heading>acme · 6</x-heading>
+        <x-pull-request status="skipped" number="912" repo="twill" count="0/2" age="4 h" data-goto="WIDE-HOME"><x-title slot="title">Update the sample workspace</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="unavailable" number="909" draft="yes" repo="twill" count="?" age="6 h" data-goto="WIDE-HOME"><x-title slot="title">Keep filters on refresh</x-title><x-label swatch="ui">ui</x-label> <x-label swatch="tests">tests</x-label></x-pull-request>
+        <x-pull-request status="pending" number="128" repo="sprig" count="2/4" age="8 h" data-goto="WIDE-HOME"><x-title slot="title">Cache the file index</x-title><x-label swatch="build">build</x-label></x-pull-request>
+        <x-pull-request status="failed" number="903" repo="twill" count="4/5" age="1 d" data-goto="WIDE-HOME"><x-title slot="title">Retry interrupted uploads</x-title><x-label swatch="fix">fix</x-label></x-pull-request>
+        <x-pull-request status="none" number="121" repo="sprig" age="2 d" data-goto="WIDE-HOME"><x-title slot="title">Describe the import format</x-title><x-label swatch="docs">docs</x-label></x-pull-request>
+        <x-pull-request status="passed" number="118" repo="sprig" count="4/4" age="3 d" data-goto="WIDE-HOME"><x-title slot="title">Sort folders by name</x-title><x-label swatch="ui">ui</x-label></x-pull-request>
+      </x-viewport>
+      <x-viewport>
+        <x-settings>
+          <x-heading>Agents</x-heading>
+          <x-setting><x-toggle kind="agent" checked="yes">Claude</x-toggle></x-setting>
+          <x-setting><x-toggle kind="agent" checked="yes">Codex</x-toggle></x-setting>
+          <x-setting><x-toggle kind="agent" checked="no">Antigravity</x-toggle></x-setting>
+          <x-setting>
+            <x-threshold percent="80"></x-threshold>
+            <x-button slot="first" variant="secondary" size="adjustment">−</x-button>
+            <x-button slot="second" variant="secondary" size="adjustment">+</x-button>
+          </x-setting>
+          <x-heading>Accounts and repositories</x-heading>
+          <x-setting>
+            <x-toggle kind="account" checked="yes">avery</x-toggle>
+            <x-button slot="second" variant="secondary" size="adjustment">↓</x-button>
+          </x-setting>
+          <x-setting><x-toggle kind="repository" checked="no">icebox</x-toggle></x-setting>
+          <x-setting><x-toggle kind="repository" checked="yes">reed</x-toggle></x-setting>
+          <x-setting selected="yes">
+            <x-toggle kind="account" checked="yes">acme</x-toggle>
+            <x-button slot="first" variant="secondary" size="adjustment">↑</x-button>
+            <x-button slot="second" variant="secondary" size="adjustment">↓</x-button>
+          </x-setting>
+          <x-setting><x-toggle kind="repository" checked="yes">sprig</x-toggle></x-setting>
+          <x-setting><x-toggle kind="repository" checked="yes">twill</x-toggle></x-setting>
+          <x-setting>
+            <x-toggle kind="account" checked="no">orbit</x-toggle>
+            <x-button slot="first" variant="secondary" size="adjustment">↑</x-button>
+          </x-setting>
+        </x-settings>
+      </x-viewport>
+    </x-columns>
   </x-page>
 </template>
 

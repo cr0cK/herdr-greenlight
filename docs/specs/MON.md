@@ -64,8 +64,9 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
   anything is being read. **Settings** does not move when it does.
   - On the narrow detail, the header holds **Back** and the pull request's `<repository> #<number>`
     instead.
-  - On the settings page, in both layouts, it holds **Back**, `Settings`, and at the right, dim, the
-    plugin's version (`v0.1.0`), the one of `herdr-plugin.toml`.
+  - On the settings page, it holds **Back**, `Settings`, and at the right, dim, the plugin's version
+    (`v0.1.0`), the one of `herdr-plugin.toml`. In the wide layout, they are over the right column, and
+    `Greenlight` and the age stay over the left one.
   - It is 3 rows: a blank one, the text, and a line across the screen.
 - **The narrow home page**, under the header, scrolls as one: the quotas, then the pull requests. The
   quotas come first because they are a few lines, while the list can be long.
@@ -386,10 +387,13 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
 
 ### The settings page
 
-- **Settings** or `s` opens it, over both columns in the wide layout. **Back**, `Esc` or `←` returns to
+- **Settings** or `s` opens it, in the right column in the wide layout, where the button is: a phone that
+  shows a part of a wide screen sees it at once. **Back**, `Esc` or `←` returns to
   what was shown, at the same place; when that was a detail emptied meanwhile, to the home page, or to
   the list in the wide layout. It scrolls as one page, at most 60 columns wide, and keeps what it shows
   on a resize. (`SETTINGS`, `WIDE-SETTINGS`)
+- In the wide layout, the list stays in the left column and still scrolls. The settings have the focus,
+  and the keys. A tap on a pull request closes them and shows it.
 - **Opening it reads the file again**, and what it says applies at once, as at the plugin's opening, its
   errors shown or cleared. When `author` or `exclude` is no longer the list's, that is a change like one
   made on the page.
@@ -419,8 +423,8 @@ plugin's screen as it is (its spec `PLG`). The mockup is [`mockups/MON.html`](mo
     command ended as in §7, with nothing shown nor kept; shown again, it is read at once, its last try
     however recent.
   - An account or a repository changed empties the list, kept one included, and the detail with it. The
-    pull requests are read again, once, when the page closes, never while it is open, and read
-    `Loading…` until then. When that read fails, its message is alone: what was left out never comes
+    pull requests are read again, once, when the page closes, never while it is open: the list beside it
+    reads `Pull requests are read again when Settings closes.`, then `Loading…`. When that read fails, its message is alone: what was left out never comes
     back.
 - **What cannot be changed** is said in its place, and the file is left as it is (`SETTINGS-ERROR`):
   - a key that is not valid shows its line: for `hide_agents` in place of the boxes, for `threshold` in
@@ -489,7 +493,7 @@ additions are in `MON.kit.js`. The data is fictional. Narrow states are 48x40, w
 | `WIDE-NO-BROWSER` | §4 the line at the bottom |
 | `SETTINGS` | §9 the page, an account left out, a repository left out |
 | `SETTINGS-ERROR` | §9 `threshold` not valid, and the accounts that could not be read |
-| `WIDE-SETTINGS` | §9 the same page in the wide layout, moved by keys |
+| `WIDE-SETTINGS` | §9 the same page beside the list, in the wide layout, moved by keys |
 
 ## Plans
 
